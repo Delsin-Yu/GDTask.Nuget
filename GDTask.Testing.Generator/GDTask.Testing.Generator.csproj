@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>netstandard2.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <IsRoslynComponent>true</IsRoslynComponent>
+        <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+        <IsPackable>false</IsPackable>
+        <NoWarn>$(NoWarn);RS2008</NoWarn>
+        <RootNamespace>GDTaskTesting.Generator</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Keep the Roslyn version low so the analyzer also loads in older compilers than the one building it. -->
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" PrivateAssets="all" />
+    </ItemGroup>
+</Project>

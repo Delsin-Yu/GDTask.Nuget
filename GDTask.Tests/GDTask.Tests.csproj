@@ -6,10 +6,21 @@
     <RootNamespace>GDTask.Tests</RootNamespace>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <Nullable>enable</Nullable>
+
+    <!-- Native AOT switch: only `dotnet publish` is affected, which is what the Godot exporter runs. -->
+    <PublishAot Condition="'$(PublishAot)' == ''">true</PublishAot>
   </PropertyGroup>
   <ItemGroup>
-    <!-- The harness is shared source, not a referenced assembly: a script class has to live in this project's assembly. -->
-    <Compile Include="../GDTask.Testing/*.cs" LinkBase="Testing" />
+    <!-- Emits GeneratedTestCases.All at compile time; nothing is discovered reflectively at run time. -->
+    <ProjectReference Include="../GDTask.Testing.Generator/GDTask.Testing.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Godot's managed glue is not trim safe: script classes, signals and Variant conversions are reflective. -->
+    <TrimmerRootAssembly Include="GodotSharp" />
+    <!-- The package under test: its Node subclasses must keep their script metadata. -->
+    <TrimmerRootAssembly Include="GDTask" />
+    <!-- And this assembly: the engine creates the main scene's script instance reflectively. -->
+    <TrimmerRootAssembly Include="$(AssemblyName)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../GDTask/GDTask.csproj" />

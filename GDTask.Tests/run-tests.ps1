@@ -1,14 +1,20 @@
 <#
 .SYNOPSIS
-    Runs the GDTask test suite on the project's own harness.
+    Runs the GDTask test suite, in the editor (JIT) or as an exported native AOT binary.
 
 .DESCRIPTION
-    The test project is a Godot project: the harness discovers every [TestCase] method in the assembly,
-    runs them on the main thread, writes one `[TEST]` line per case to a log file, and drives the process
-    exit code (0 all green, 1 a case failed, 2 a case hung, 3 the host itself threw).
+    The test project is a Godot project: the harness runs the compile time generated case registry on the
+    main thread, writes one `[TEST]` line per case to a log file, and drives the process exit code
+    (0 all green, 1 a case failed, 2 a case hung, 3 the host itself threw).
+
+    The case registry is produced by GDTask.Testing.Generator, so an AOT build runs exactly the same cases as
+    a JIT build: nothing is discovered reflectively.
 
 .EXAMPLE
     .\run-tests.ps1
+
+.EXAMPLE
+    .\run-tests.ps1 -Aot
 
 .EXAMPLE
     .\run-tests.ps1 -Filter WhenAll
@@ -18,6 +24,9 @@ param(
     [string] $Filter,
     [int] $Limit,
     [int] $MaxFps,
+    [switch] $Aot,
+    [string] $ExportPreset = "Windows Desktop",
+    [string] $ExportedExe,
     [switch] $SkipBuild,
     [int] $TimeoutSeconds = 600
 )
@@ -26,6 +35,7 @@ $ErrorActionPreference = "Stop"
 
 $projectRoot = $PSScriptRoot
 $projectFile = Join-Path $projectRoot "GDTask.Tests.csproj"
+$repoRoot = Split-Path $projectRoot -Parent
 $logPath = Join-Path ([System.IO.Path]::GetTempPath()) "gdtask-tests.log"
 
 if (-not $Godot) {
@@ -43,18 +53,37 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "build failed" }
 }
 
+if ($Aot) {
+    if (-not $ExportedExe) { $ExportedExe = Join-Path $repoRoot ".build/GDTask.Tests.exe" }
+
+    Write-Host "=== export ($ExportPreset) ===" -ForegroundColor Cyan
+    & $Godot --headless --path $projectRoot --export-release $ExportPreset $ExportedExe
+    if ($LASTEXITCODE -ne 0) { throw "export failed" }
+    if (-not (Test-Path $ExportedExe)) { throw "export produced no binary at $ExportedExe" }
+}
+
+$smokeArguments = @()
+if ($Filter) { $smokeArguments += "--test-filter=$Filter" }
+if ($Limit -gt 0) { $smokeArguments += "--test-limit=$Limit" }
+if ($MaxFps -gt 0) { $smokeArguments += "--test-max-fps=$MaxFps" }
+$smokeArguments += "--test-log=$logPath"
+
+if ($ExportedExe) {
+    $executable = (Resolve-Path $ExportedExe).Path
+    $arguments = @("--headless", "--") + $smokeArguments
+    $label = "AOT"
+} else {
+    $executable = $Godot
+    $arguments = @("--headless", "--path", $projectRoot, "--") + $smokeArguments
+    $label = "JIT"
+}
+
+Write-Host "=== $label ===" -ForegroundColor Cyan
+
 Remove-Item $logPath -ErrorAction SilentlyContinue
 
-$arguments = @("--headless", "--path", $projectRoot, "--")
-if ($Filter) { $arguments += "--test-filter=$Filter" }
-if ($Limit -gt 0) { $arguments += "--test-limit=$Limit" }
-if ($MaxFps -gt 0) { $arguments += "--test-max-fps=$MaxFps" }
-$arguments += "--test-log=$logPath"
-
-Write-Host "=== tests ===" -ForegroundColor Cyan
-
 # Poll instead of -Wait so a binary that never reaches managed code cannot hang the run.
-$process = Start-Process -FilePath $Godot -ArgumentList $arguments -PassThru
+$process = Start-Process -FilePath $executable -ArgumentList $arguments -PassThru
 $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
 
 while (-not $process.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
@@ -105,6 +134,6 @@ $meaning = switch ($exitCode) {
     default { "unexpected exit code" }
 }
 
-Write-Host "exit=$exitCode ($meaning)" -ForegroundColor ($(if ($exitCode -eq 0) { "Green" } else { "Red" }))
+Write-Host "$label exit=$exitCode ($meaning)" -ForegroundColor ($(if ($exitCode -eq 0) { "Green" } else { "Red" }))
 
 exit $exitCode

@@ -1,12 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.IO;
-using System.Linq;
-using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -59,24 +55,15 @@ internal sealed class TestHost : IDisposable
     public Action? BeforeRun { get; set; }
 
     /// <summary>
-    /// Runs the given cases. Used by the AOT smoke project, which must not depend on reflection discovery.
+    /// Runs the given cases, which are produced at compile time by GDTask.Testing.Generator.
     /// </summary>
     public void Start(TestCaseInfo[] cases, int defaultTimeoutMs)
     {
         var entries = new List<CaseEntry>(cases.Length);
 
-        foreach (var testCase in cases) entries.Add(new CaseEntry(testCase.Name, AsTask(testCase.Body), testCase.TimeoutMs > 0 ? testCase.TimeoutMs : defaultTimeoutMs));
+        foreach (var testCase in cases) entries.Add(new CaseEntry(testCase.Name, testCase.Body, testCase.TimeoutMs > 0 ? testCase.TimeoutMs : defaultTimeoutMs));
 
         Begin(entries);
-    }
-
-    /// <summary>
-    /// Runs every method marked with <see cref="TestCaseAttribute" /> in the assembly that declares
-    /// <paramref name="anchor" />, ordered by type then method name so runs are reproducible.
-    /// </summary>
-    public void StartDiscovering(Type anchor, int defaultTimeoutMs)
-    {
-        Begin(Discover(anchor, defaultTimeoutMs));
     }
 
     public void Log(string line)
@@ -209,45 +196,6 @@ internal sealed class TestHost : IDisposable
         if (failed > 0 && exitCode == 0) exitCode = 1;
         Finish(exitCode);
     }
-
-    [UnconditionalSuppressMessage("Trimming", "IL2026")]
-    [UnconditionalSuppressMessage("Trimming", "IL2075")]
-    private static List<CaseEntry> Discover(Type anchor, int timeoutMs)
-    {
-        var entries = new List<CaseEntry>();
-
-        foreach (var type in anchor.Assembly.GetTypes().OrderBy(candidate => candidate.FullName, StringComparer.Ordinal))
-        foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly).OrderBy(candidate => candidate.Name, StringComparer.Ordinal))
-        {
-            if (!method.IsDefined(typeof(TestCaseAttribute), false)) continue;
-            if (method.GetParameters().Length != 0) continue;
-
-            var target = method;
-            entries.Add(new CaseEntry($"{type.Name}.{method.Name}", () => InvokeAsync(target), timeoutMs));
-        }
-
-        return entries;
-    }
-
-    private static async Task InvokeAsync(MethodInfo method)
-    {
-        object? result;
-
-        try { result = method.Invoke(null, null); }
-        catch (TargetInvocationException exception) when (exception.InnerException is not null)
-        {
-            ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
-            return;
-        }
-
-        switch (result)
-        {
-            case Task task: await task; break;
-            case GDTask gdTask: await gdTask; break;
-        }
-    }
-
-    private static Func<Task> AsTask(Func<GDTask> body) => async () => await body();
 
     private void ArmWatchdog(string caseName, int timeoutMs)
     {

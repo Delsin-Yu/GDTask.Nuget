@@ -1,10 +1,11 @@
 using System;
+using System.Threading.Tasks;
 using GodotTask;
 
 namespace GDTaskTesting;
 
 /// <summary>
-/// Marks a class that contains test cases. Kept so existing test classes need no edit; discovery keys off
+/// Marks a class that contains test cases. Kept so existing test classes need no edit; the generator keys off
 /// <see cref="TestCaseAttribute" /> alone.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class)]
@@ -29,10 +30,25 @@ internal sealed class RequireGodotRuntimeAttribute : Attribute;
 internal sealed class TestFailedException(string message) : Exception(message);
 
 /// <summary>
-/// One explicitly registered case, used by the AOT smoke project where reflection discovery would be the
-/// first thing to break.
+/// One registered case. Instances are produced at compile time by GDTask.Testing.Generator, never discovered
+/// reflectively, so a native AOT build cannot silently run fewer cases than exist.
 /// </summary>
-internal sealed record TestCaseInfo(string Name, Func<GDTask> Body, int TimeoutMs = 0);
+internal sealed record TestCaseInfo(string Name, Func<Task> Body, int TimeoutMs = 0)
+{
+    /// <summary>
+    /// Registers a case whose body is a <see cref="GDTask" /> instead of a <see cref="Task" />.
+    /// </summary>
+    public static TestCaseInfo FromGDTask(string name, Func<GDTask> body, int timeoutMs = 0) => new(name, async () => await body(), timeoutMs);
+
+    /// <summary>
+    /// Registers a synchronous case.
+    /// </summary>
+    public static TestCaseInfo FromAction(string name, Action body, int timeoutMs = 0) => new(name, () =>
+    {
+        body();
+        return Task.CompletedTask;
+    }, timeoutMs);
+}
 
 /// <summary>
 /// Facts about the host process that cases need, captured once on the main thread.
