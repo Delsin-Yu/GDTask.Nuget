@@ -46,7 +46,10 @@ internal static class Constants
     {
         var node = new TNode { Name = nodeName };
         var root = ((SceneTree)Engine.GetMainLoop()).Root;
-        root.CallDeferred(Node.MethodName.AddChild, node);
+        // Added right away rather than deferred: a case that completes without waiting a frame (the
+        // pre-canceled signal cases do) would otherwise free the node before it ever joined the tree,
+        // and the deferred add then runs on a freed object and corrupts Godot's heap on exit.
+        root.AddChild(node);
         return node;
     }
     

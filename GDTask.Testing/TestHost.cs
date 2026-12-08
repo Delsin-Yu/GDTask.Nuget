@@ -113,6 +113,8 @@ internal sealed class TestHost : IDisposable
         _mainThreadId = Environment.CurrentManagedThreadId;
         _filter = ReadArgument("--test-filter=") ?? ReadArgument("--smoke-filter=");
         _limit = ReadIntArgument("--test-limit=") ?? int.MaxValue;
+        var maxFps = ReadIntArgument("--test-max-fps=");
+        if (maxFps is > 0) Engine.MaxFps = maxFps.Value;
         _log = new TestLog(ReadArgument("--test-log=") ?? ReadArgument("--smoke-log=") ?? Path.Combine(ProjectSettings.GlobalizePath("user://"), _label + ".log"));
         _watchdog = new System.Threading.Timer(OnWatchdog, null, Timeout.Infinite, Timeout.Infinite);
 
@@ -122,7 +124,7 @@ internal sealed class TestHost : IDisposable
         GDTaskExceptionHandler.UnobservedTaskException += OnUnobservedTaskException;
 
         Log($"[{_tag}] info log={_log.FilePath}");
-        Log($"[{_tag}] info label={_label} backend={RuntimeInformation.FrameworkDescription} aot={!RuntimeFeature.IsDynamicCodeSupported} mainThreadId={_mainThreadId}");
+        Log($"[{_tag}] info label={_label} backend={RuntimeInformation.FrameworkDescription} aot={!RuntimeFeature.IsDynamicCodeSupported} mainThreadId={_mainThreadId} maxFps={Engine.MaxFps}");
 
         _ = RunAsync(entries);
     }

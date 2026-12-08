@@ -17,6 +17,7 @@ param(
     [string] $Godot = $env:GODOT4,
     [string] $Filter,
     [int] $Limit,
+    [int] $MaxFps,
     [switch] $SkipBuild,
     [int] $TimeoutSeconds = 600
 )
@@ -47,6 +48,7 @@ Remove-Item $logPath -ErrorAction SilentlyContinue
 $arguments = @("--headless", "--path", $projectRoot, "--")
 if ($Filter) { $arguments += "--test-filter=$Filter" }
 if ($Limit -gt 0) { $arguments += "--test-limit=$Limit" }
+if ($MaxFps -gt 0) { $arguments += "--test-max-fps=$MaxFps" }
 $arguments += "--test-log=$logPath"
 
 Write-Host "=== tests ===" -ForegroundColor Cyan
@@ -78,18 +80,19 @@ if (Test-Path $logPath) {
     Write-Host "no test log was written, the process never reached the test host" -ForegroundColor Red
 }
 
-# The verdict comes from the log, not from the process exit code: Godot's teardown corrupts the process on
-# exit once enough nodes and tasks have been created, so a run that reported every case green can still die
-# afterwards. Cases are the contract; the teardown crash is a tracked engine issue.
+# The process exit code stays authoritative: a crash after every case reported green is a real failure worth
+# seeing, not something to paper over. The DONE line is only used to cross check the two.
 $done = $null
 if (Test-Path $logPath) { $done = Get-Content $logPath | Where-Object { $_ -match '^\[TEST\] DONE ' } | Select-Object -Last 1 }
 
 if ($done -and $done -match 'passed=(\d+) failed=(\d+)') {
     $failed = [int]$Matches[2]
-    if ($exitCode -ne 0) {
-        Write-Host "process exited with $exitCode after reporting $done (engine teardown issue, see the note in run-tests.ps1)" -ForegroundColor Yellow
+
+    if ($failed -eq 0 -and $exitCode -ne 0) {
+        Write-Host "process exited with $exitCode although every case reported green (teardown regression)" -ForegroundColor Red
     }
-    $exitCode = if ($failed -eq 0) { 0 } else { 1 }
+
+    if ($failed -gt 0 -and $exitCode -eq 0) { $exitCode = 1 }
 }
 
 $meaning = switch ($exitCode) {
