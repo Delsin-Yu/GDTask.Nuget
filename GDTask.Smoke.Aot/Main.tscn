@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://dwkuyx652kcj7"]
+
+[ext_resource type="Script" uid="uid://4jourx1iyoee" path="res://SmokeRunner.cs" id="1_runner"]
+
+[node name="SmokeRunner" type="Node" unique_id=894597251]
+script = ExtResource("1_runner")

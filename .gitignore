@@ -1,6 +1,12 @@
 # Godot 4+ specific ignores
 .godot/
 
+# Build outputs produced by the smoke test export
+.build/
+
+# Harness scratch directory
+.spinney/
+
 # Godot-specific ignores
 .import/
 export.cfg
@@ -32,3 +38,4 @@ GDTask/nupkg
 GDTask.Tests/reports
 GDTask.Tests/addons/gdUnit4/GdUnitRunner.cfg
 .github
+*.csproj.old

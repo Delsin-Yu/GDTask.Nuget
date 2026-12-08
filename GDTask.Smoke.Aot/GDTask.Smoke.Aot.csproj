@@ -1,0 +1,35 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <LangVersion>14</LangVersion>
+        <RootNamespace>GDTaskSmoke</RootNamespace>
+        <Nullable>enable</Nullable>
+        <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+
+        <!--
+            Native AOT switch. Godot's exporter runs `dotnet publish`, so leaving this on makes every
+            export a native build. Pass -p:PublishAot=false to produce a JIT export or a plain build.
+        -->
+        <PublishAot Condition="'$(PublishAot)' == ''">true</PublishAot>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!--
+            Godot's managed glue is not trim safe: the engine looks up script classes, signals and
+            Variant conversions reflectively, so the whole assembly has to survive trimming.
+        -->
+        <TrimmerRootAssembly Include="GodotSharp" />
+        <!-- Same reason for the package under test: its Node subclasses must keep their script metadata. -->
+        <TrimmerRootAssembly Include="GDTask" />
+        <!--
+            And for this project: the engine creates the main scene's script instance reflectively, which
+            fails under Native AOT with "Cannot create script instance" unless the constructor metadata
+            of the class survives trimming.
+        -->
+        <TrimmerRootAssembly Include="$(AssemblyName)" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../GDTask/GDTask.csproj" />
+    </ItemGroup>
+</Project>

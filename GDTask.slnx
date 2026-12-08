@@ -1,4 +1,5 @@
 <Solution>
   <Project Path="GDTask/GDTask.csproj" />
   <Project Path="GDTask.Tests/GDTask.Tests.csproj" />
+  <Project Path="GDTask.Smoke.Aot/GDTask.Smoke.Aot.csproj" />
 </Solution>
