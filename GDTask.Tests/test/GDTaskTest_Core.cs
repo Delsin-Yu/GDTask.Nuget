@@ -3,7 +3,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using GdUnit4;
+using GDTaskTesting;
 using Godot;
 
 namespace GodotTask.Tests;

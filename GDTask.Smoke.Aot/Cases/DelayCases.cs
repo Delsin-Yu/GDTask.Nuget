@@ -2,13 +2,14 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using Godot;
+using GDTaskTesting;
 using GodotTask;
 
 namespace GDTaskSmoke;
 
 internal static class DelayCases
 {
-    public static readonly SmokeCase[] All =
+    public static readonly TestCaseInfo[] All =
     [
         new("Delay.DelayFrame3", DelayFrameThree),
         new("Delay.DelayFrame0", DelayFrameZero),
@@ -29,8 +30,8 @@ internal static class DelayCases
 
         var elapsedFrames = Engine.GetProcessFrames() - before;
 
-        SmokeCheck.True(elapsedFrames >= 3, $"DelayFrame(3) advanced {elapsedFrames} frames");
-        SmokeCheck.True(SmokeEnv.IsMainThread, "DelayFrame did not resume on the main thread");
+        Check.True(elapsedFrames >= 3, $"DelayFrame(3) advanced {elapsedFrames} frames");
+        Check.True(TestEnv.IsMainThread, "DelayFrame did not resume on the main thread");
     }
 
     private static async GDTask DelayFrameZero()
@@ -41,7 +42,7 @@ internal static class DelayCases
 
         var elapsedFrames = Engine.GetProcessFrames() - before;
 
-        SmokeCheck.True(elapsedFrames <= 1, $"DelayFrame(0) advanced {elapsedFrames} frames");
+        Check.True(elapsedFrames <= 1, $"DelayFrame(0) advanced {elapsedFrames} frames");
     }
 
     private static async GDTask DelayDeltaTime()
@@ -53,8 +54,8 @@ internal static class DelayCases
 
         // Delta time accumulates the engine's scaled `_Process` delta, which is not the wall clock:
         // headless frames are uncapped and the delta can overshoot, so only sanity check the lower bound.
-        SmokeCheck.True(Engine.GetProcessFrames() > before, "Delay(50) did not span a process frame");
-        SmokeCheck.True(stopwatch.ElapsedMilliseconds >= 10, $"Delay(50) returned after {stopwatch.ElapsedMilliseconds}ms");
+        Check.True(Engine.GetProcessFrames() > before, "Delay(50) did not span a process frame");
+        Check.True(stopwatch.ElapsedMilliseconds >= 10, $"Delay(50) returned after {stopwatch.ElapsedMilliseconds}ms");
     }
 
     private static async GDTask DelayRealtime()
@@ -63,13 +64,13 @@ internal static class DelayCases
 
         await GDTask.Delay(50, DelayType.Realtime);
 
-        SmokeCheck.True(stopwatch.ElapsedMilliseconds >= 40, $"Delay(50, Realtime) took {stopwatch.ElapsedMilliseconds}ms");
+        Check.True(stopwatch.ElapsedMilliseconds >= 40, $"Delay(50, Realtime) took {stopwatch.ElapsedMilliseconds}ms");
     }
 
     private static GDTask NegativeThrows()
     {
-        SmokeCheck.Throws<ArgumentOutOfRangeException>(() => GDTask.DelayFrame(-1), "DelayFrame(-1) did not throw");
-        SmokeCheck.Throws<ArgumentOutOfRangeException>(() => GDTask.Delay(-1), "Delay(-1) did not throw");
+        Check.Throws<ArgumentOutOfRangeException>(() => GDTask.DelayFrame(-1), "DelayFrame(-1) did not throw");
+        Check.Throws<ArgumentOutOfRangeException>(() => GDTask.Delay(-1), "Delay(-1) did not throw");
         return GDTask.CompletedTask;
     }
 
@@ -79,7 +80,7 @@ internal static class DelayCases
 
         await GDTask.WaitUntil(() => ++counter >= 3);
 
-        SmokeCheck.True(counter >= 3, $"WaitUntil predicate ran {counter} times");
+        Check.True(counter >= 3, $"WaitUntil predicate ran {counter} times");
     }
 
     private static async GDTask WaitWhile()
@@ -88,7 +89,7 @@ internal static class DelayCases
 
         await GDTask.WaitWhile(() => ++counter < 3);
 
-        SmokeCheck.True(counter >= 3, $"WaitWhile predicate ran {counter} times");
+        Check.True(counter >= 3, $"WaitWhile predicate ran {counter} times");
     }
 
     private static async GDTask WaitValueChanged()
@@ -99,7 +100,7 @@ internal static class DelayCases
 
         var value = await GDTask.WaitUntilValueChanged(holder, static current => current.Value);
 
-        SmokeCheck.Equal(1, value, "WaitUntilValueChanged returned an unexpected value");
+        Check.Equal(1, value, "WaitUntilValueChanged returned an unexpected value");
     }
 
     private static async GDTask WaitUntilCanceled()
@@ -109,7 +110,7 @@ internal static class DelayCases
 
         await GDTask.WaitUntilCanceled(source.Token);
 
-        SmokeCheck.True(source.IsCancellationRequested, "WaitUntilCanceled resumed before the token was canceled");
+        Check.True(source.IsCancellationRequested, "WaitUntilCanceled resumed before the token was canceled");
     }
 
     private static async GDTask FlipAsync(Holder holder)

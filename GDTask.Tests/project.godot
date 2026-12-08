@@ -30,16 +30,12 @@ project/solution_directory="../"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/gdUnit4/plugin.cfg")
+enabled=PackedStringArray()
 
 [filesystem]
 
 import/blender/enabled=false
 import/fbx/enabled=false
-
-[gdunit4]
-
-settings/test/test_timeout_seconds=5
 
 [gui]
 

@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
-using GdUnit4;
+using GDTaskTesting;
 
 // ReSharper disable UnusedMember.Global
 // ReSharper disable UnusedType.Global

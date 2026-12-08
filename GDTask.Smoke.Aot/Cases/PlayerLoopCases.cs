@@ -1,12 +1,13 @@
 using System;
 using Godot;
+using GDTaskTesting;
 using GodotTask;
 
 namespace GDTaskSmoke;
 
 internal static class PlayerLoopCases
 {
-    public static readonly SmokeCase[] All =
+    public static readonly TestCaseInfo[] All =
     [
         new("PlayerLoop.NextFrame.Process", NextFrameProcess),
         new("PlayerLoop.NextFrame.PhysicsProcess", NextFramePhysicsProcess),
@@ -28,8 +29,8 @@ internal static class PlayerLoopCases
 
         var after = Engine.GetProcessFrames();
 
-        SmokeCheck.True(after > before, $"process frame did not advance ({before} -> {after})");
-        SmokeCheck.True(SmokeEnv.IsMainThread, "NextFrame(Process) did not resume on the main thread");
+        Check.True(after > before, $"process frame did not advance ({before} -> {after})");
+        Check.True(TestEnv.IsMainThread, "NextFrame(Process) did not resume on the main thread");
     }
 
     private static async GDTask NextFramePhysicsProcess()
@@ -40,8 +41,8 @@ internal static class PlayerLoopCases
 
         var after = Engine.GetPhysicsFrames();
 
-        SmokeCheck.True(after > before, $"physics frame did not advance ({before} -> {after})");
-        SmokeCheck.True(SmokeEnv.IsMainThread, "NextFrame(PhysicsProcess) did not resume on the main thread");
+        Check.True(after > before, $"physics frame did not advance ({before} -> {after})");
+        Check.True(TestEnv.IsMainThread, "NextFrame(PhysicsProcess) did not resume on the main thread");
     }
 
     private static async GDTask NextFrameIsolatedProcess()
@@ -52,7 +53,7 @@ internal static class PlayerLoopCases
 
         var after = Engine.GetProcessFrames();
 
-        SmokeCheck.True(after > before, $"process frame did not advance ({before} -> {after})");
+        Check.True(after > before, $"process frame did not advance ({before} -> {after})");
     }
 
     private static async GDTask NextFrameIsolatedPhysicsProcess()
@@ -63,7 +64,7 @@ internal static class PlayerLoopCases
 
         var after = Engine.GetPhysicsFrames();
 
-        SmokeCheck.True(after > before, $"physics frame did not advance ({before} -> {after})");
+        Check.True(after > before, $"physics frame did not advance ({before} -> {after})");
     }
 
     private static async GDTask NextFrameDeferredProcess()
@@ -74,8 +75,8 @@ internal static class PlayerLoopCases
 
         var after = Engine.GetProcessFrames();
 
-        SmokeCheck.True(after >= before, $"process frame went backwards ({before} -> {after})");
-        SmokeCheck.True(SmokeEnv.IsMainThread, "NextFrame(DeferredProcess) did not resume on the main thread");
+        Check.True(after >= before, $"process frame went backwards ({before} -> {after})");
+        Check.True(TestEnv.IsMainThread, "NextFrame(DeferredProcess) did not resume on the main thread");
     }
 
     private static async GDTask YieldProcess()
@@ -86,7 +87,7 @@ internal static class PlayerLoopCases
 
         var after = Engine.GetProcessFrames();
 
-        SmokeCheck.True(after > before, $"process frame did not advance ({before} -> {after})");
+        Check.True(after > before, $"process frame did not advance ({before} -> {after})");
     }
 
     private static async GDTask WaitForPhysicsProcess()
@@ -97,7 +98,7 @@ internal static class PlayerLoopCases
 
         var after = Engine.GetPhysicsFrames();
 
-        SmokeCheck.True(after > before, $"physics frame did not advance ({before} -> {after})");
+        Check.True(after > before, $"physics frame did not advance ({before} -> {after})");
     }
 
     private static async GDTask Deferred()
@@ -108,8 +109,8 @@ internal static class PlayerLoopCases
 
         var elapsedFrames = Engine.GetProcessFrames() - before;
 
-        SmokeCheck.True(elapsedFrames <= 1, $"Deferred spanned {elapsedFrames} process frames");
-        SmokeCheck.True(SmokeEnv.IsMainThread, "Deferred did not resume on the main thread");
+        Check.True(elapsedFrames <= 1, $"Deferred spanned {elapsedFrames} process frames");
+        Check.True(TestEnv.IsMainThread, "Deferred did not resume on the main thread");
     }
 
     private static async GDTask Post()
@@ -122,7 +123,7 @@ internal static class PlayerLoopCases
         // runs one tick after the next frame has already resumed us, so give it two ticks.
         await GDTask.DelayFrame(2);
 
-        SmokeCheck.True(posted, "GDTask.Post continuation did not run");
+        Check.True(posted, "GDTask.Post continuation did not run");
     }
 
     private static async GDTask CustomLoop()
@@ -132,11 +133,11 @@ internal static class PlayerLoopCases
 
         var task = RunOnCustomLoopAsync(loop, () => completed = true);
 
-        SmokeCheck.False(completed, "custom player loop item completed before Tick");
+        Check.False(completed, "custom player loop item completed before Tick");
 
         loop.Tick();
 
-        SmokeCheck.True(completed, "custom player loop item did not run on Tick");
+        Check.True(completed, "custom player loop item did not run on Tick");
 
         await task;
 

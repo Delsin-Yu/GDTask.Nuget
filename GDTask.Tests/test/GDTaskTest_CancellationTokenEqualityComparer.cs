@@ -1,5 +1,5 @@
 ﻿using System.Threading;
-using GdUnit4;
+using GDTaskTesting;
 
 namespace GodotTask.Tests;
 

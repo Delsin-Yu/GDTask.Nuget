@@ -30,6 +30,10 @@
     </ItemGroup>
 
     <ItemGroup>
+        <Compile Include="../GDTask.Testing/*.cs" LinkBase="Testing" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="../GDTask/GDTask.csproj" />
     </ItemGroup>
 </Project>

@@ -35,7 +35,5 @@ tests/metadata.json
 # MacOS
 .DS_Store
 GDTask/nupkg
-GDTask.Tests/reports
-GDTask.Tests/addons/gdUnit4/GdUnitRunner.cfg
 .github
 *.csproj.old

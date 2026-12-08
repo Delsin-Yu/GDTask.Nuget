@@ -1,12 +1,13 @@
 using System;
 using System.Threading;
+using GDTaskTesting;
 using GodotTask;
 
 namespace GDTaskSmoke;
 
 internal static class CancellationCases
 {
-    public static readonly SmokeCase[] All =
+    public static readonly TestCaseInfo[] All =
     [
         new("Cancellation.Delay", CancelDelay),
         new("Cancellation.NextFramePreCanceled", NextFramePreCanceled),
@@ -21,7 +22,7 @@ internal static class CancellationCases
         using var source = new CancellationTokenSource();
         using var timer = new System.Threading.Timer(_ => source.Cancel(), null, 20, Timeout.Infinite);
 
-        await SmokeCheck.ThrowsAsync<OperationCanceledException>(() => GDTask.Delay(2000, source.Token), "a canceled delay did not throw");
+        await Check.ThrowsAsync<OperationCanceledException>(() => GDTask.Delay(2000, source.Token), "a canceled delay did not throw");
     }
 
     private static async GDTask NextFramePreCanceled()
@@ -29,7 +30,7 @@ internal static class CancellationCases
         using var source = new CancellationTokenSource();
         source.Cancel();
 
-        await SmokeCheck.ThrowsAsync<OperationCanceledException>(() => GDTask.NextFrame(PlayerLoopTiming.PhysicsProcess, source.Token), "a pre-canceled NextFrame did not throw");
+        await Check.ThrowsAsync<OperationCanceledException>(() => GDTask.NextFrame(PlayerLoopTiming.PhysicsProcess, source.Token), "a pre-canceled NextFrame did not throw");
     }
 
     private static async GDTask AttachExternal()
@@ -39,19 +40,19 @@ internal static class CancellationCases
 
         var inner = GDTask.Delay(2000);
 
-        await SmokeCheck.ThrowsAsync<OperationCanceledException>(() => inner.AttachExternalCancellation(source.Token), "AttachExternalCancellation did not throw");
+        await Check.ThrowsAsync<OperationCanceledException>(() => inner.AttachExternalCancellation(source.Token), "AttachExternalCancellation did not throw");
     }
 
     private static async GDTask TimeoutThrows()
     {
-        await SmokeCheck.ThrowsAsync<TimeoutException>(() => GDTask.Never().Timeout(TimeSpan.FromMilliseconds(50)), "Timeout did not throw");
+        await Check.ThrowsAsync<TimeoutException>(() => GDTask.Never().Timeout(TimeSpan.FromMilliseconds(50)), "Timeout did not throw");
     }
 
     private static async GDTask TimeoutWithoutException()
     {
         var isTimeout = await GDTask.Never().TimeoutWithoutException(TimeSpan.FromMilliseconds(50));
 
-        SmokeCheck.True(isTimeout, "TimeoutWithoutException did not report a timeout");
+        Check.True(isTimeout, "TimeoutWithoutException did not report a timeout");
     }
 
     private static async GDTask SuppressCancellationThrow()
@@ -61,6 +62,6 @@ internal static class CancellationCases
 
         var isCanceled = await GDTask.DelayFrame(1, source.Token).SuppressCancellationThrow();
 
-        SmokeCheck.True(isCanceled, "SuppressCancellationThrow did not report cancellation");
+        Check.True(isCanceled, "SuppressCancellationThrow did not report cancellation");
     }
 }

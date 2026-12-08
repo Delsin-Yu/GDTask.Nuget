@@ -1,4 +1,4 @@
-<Project Sdk="Godot.NET.Sdk/4.7.0">
+<Project Sdk="Godot.NET.Sdk/4.7.2">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <EnableDynamicLoading>true</EnableDynamicLoading>
@@ -8,14 +8,11 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The harness is shared source, not a referenced assembly: a script class has to live in this project's assembly. -->
+    <Compile Include="../GDTask.Testing/*.cs" LinkBase="Testing" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../GDTask/GDTask.csproj" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.3.0" />
-    <PackageReference Include="gdUnit4.analyzers" Version="1.0.0">
-      <PrivateAssets>all</PrivateAssets>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-    </PackageReference>
-    <PackageReference Include="gdUnit4.api" Version="5.1.0-rc5" />
-    <PackageReference Include="gdUnit4.test.adapter" Version="3.1.1" />
     <PackageReference Include="System.Reactive" Version="6.1.0" />
   </ItemGroup>
 </Project>

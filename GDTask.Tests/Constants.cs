@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
-using GdUnit4;
+using GDTaskTesting;
 using Godot;
 
 namespace GodotTask.Tests;
