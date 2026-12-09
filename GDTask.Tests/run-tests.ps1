@@ -58,10 +58,31 @@ if ($Aot) {
 
     $Godot = (Resolve-Path $Godot).Path
 
+    # A leftover binary from an earlier export would make a failed export look successful.
+    Remove-Item $exportedBinary -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path (Split-Path $exportedBinary) | Out-Null
+
     Write-Host "=== export ($ExportPreset) ===" -ForegroundColor Cyan
-    & $Godot --headless --path $projectRoot --export-release $ExportPreset $exportedBinary
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    if (-not (Test-Path $exportedBinary)) { throw "export produced no binary at $exportedBinary" }
+
+    # Godot reports export problems on stderr, which 'Stop' would turn into an exception before we can read it.
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+
+    $exportOutput = & $Godot --headless --path $projectRoot --export-release $ExportPreset $exportedBinary 2>&1
+    $exportExitCode = $LASTEXITCODE
+
+    $ErrorActionPreference = $previousErrorAction
+
+    if ($exportExitCode -ne 0 -or -not (Test-Path $exportedBinary)) {
+        $exportOutput | ForEach-Object { Write-Host $_ -ForegroundColor DarkYellow }
+
+        throw @"
+Export failed (exit code $exportExitCode) and produced no binary at $exportedBinary.
+Check that:
+  - the export template for this editor version is installed (Editor, Manage Export Templates)
+  - the preset '$ExportPreset' exists in GDTask.Tests/export_presets.cfg
+"@
+    }
 
     $env:GDTASK_TESTS_EXPORTED_EXE = $exportedBinary
 } else {

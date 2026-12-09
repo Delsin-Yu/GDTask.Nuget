@@ -11,6 +11,8 @@
 .import/
 export.cfg
 export_presets.cfg
+# ...except the test project's export preset, which the AOT pipeline needs to be reproducible
+!GDTask.Tests/export_presets.cfg
 
 # Mono-specific ignores
 .mono/

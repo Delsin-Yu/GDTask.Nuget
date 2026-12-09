@@ -26,6 +26,9 @@ internal sealed partial class GodotEngine(EngineOptions options)
     [GeneratedRegex(@"^\[TEST\] HANG (?<name>\S+) after (?<milliseconds>\d+)ms$")]
     private static partial Regex HangPattern { get; }
 
+    [GeneratedRegex(@"\baot=(?<value>true|false)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex AotPattern { get; }
+
     private readonly EngineOptions _options = options;
 
     public async Task<IReadOnlyList<string>> ListCasesAsync(CancellationToken cancellationToken)
@@ -69,7 +72,22 @@ internal sealed partial class GodotEngine(EngineOptions options)
             if (hang.Success) results[hang.Groups["name"].Value] = new CaseResult(false, $"hung and was killed after {hang.Groups["milliseconds"].Value}ms", TimeSpan.FromMilliseconds(double.Parse(hang.Groups["milliseconds"].Value)));
         }
 
-        return new EngineRun(run.ExitCode, results, run.Lines, run.LogPath);
+        return new EngineRun(run.ExitCode, results, run.Lines, run.LogPath, ReadNativeFlag(run.Lines));
+    }
+
+    /// <summary>
+    /// Reads the harness' own report of whether it is running as native code, so a JIT export cannot pass as AOT.
+    /// </summary>
+    private static bool? ReadNativeFlag(string[] lines)
+    {
+        foreach (var line in lines)
+        {
+            var match = AotPattern.Match(line);
+
+            if (match.Success) return string.Equals(match.Groups["value"].Value, "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return null;
     }
 
     private async Task<ProcessRun> ExecuteAsync(string? extraFlag, IReadOnlyList<string>? include, CancellationToken cancellationToken)
@@ -138,7 +156,7 @@ internal sealed partial class GodotEngine(EngineOptions options)
 
 internal sealed record CaseResult(bool Passed, string Message, TimeSpan Duration);
 
-internal sealed record EngineRun(int ExitCode, IReadOnlyDictionary<string, CaseResult> Results, string[] Lines, string LogPath)
+internal sealed record EngineRun(int ExitCode, IReadOnlyDictionary<string, CaseResult> Results, string[] Lines, string LogPath, bool? IsNative)
 {
     public string Tail => string.Join(Environment.NewLine, Lines.TakeLast(20));
 }

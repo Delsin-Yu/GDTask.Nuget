@@ -22,6 +22,11 @@ internal sealed class EngineOptions
     public required int TimeoutSeconds { get; init; }
 
     /// <summary>
+    /// True when <see cref="Executable" /> is an exported game binary rather than the editor.
+    /// </summary>
+    public bool IsExported { get; init; }
+
+    /// <summary>
     /// Optional cap on how many cases the engine runs, for quick local loops.
     /// </summary>
     public int? Limit { get; init; }
@@ -46,7 +51,7 @@ internal sealed class EngineOptions
 
             if (!File.Exists(exportedPath)) throw new InvalidOperationException($"GDTASK_TESTS_EXPORTED_EXE points at a missing file: {exportedPath}");
 
-            return new EngineOptions { Executable = exportedPath, TimeoutSeconds = timeoutSeconds, Limit = limit, MaxFps = maxFps };
+            return new EngineOptions { Executable = exportedPath, TimeoutSeconds = timeoutSeconds, IsExported = true, Limit = limit, MaxFps = maxFps };
         }
 
         var projectPath = Environment.GetEnvironmentVariable("GDTASK_TESTS_PROJECT");

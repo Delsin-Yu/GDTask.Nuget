@@ -65,6 +65,11 @@ internal sealed class GodotTestFramework : ITestFramework, IDataProducer
             await context.MessageBus.PublishAsync(this, message);
         }
 
+        // An exported binary that reports aot=False is a JIT export: the run would be green while covering nothing
+        // of the native path, which is the opposite of what this pipeline exists for.
+        if (_options.IsExported && run.IsNative == false)
+            await context.MessageBus.PublishAsync(this, CreateMessage(session, "<engine>", new ErrorTestNodeStateProperty($"the exported binary is not a native AOT build, the engine reported aot=False{Environment.NewLine}log: {run.LogPath}"), null));
+
         // Every case reported, yet the process still died: that is a teardown regression, and without this node
         // the run would look green.
         if (run.ExitCode != 0 && selected.All(name => run.Results.ContainsKey(name)))
