@@ -41,9 +41,8 @@ internal sealed class GodotTestFramework : ITestFramework, IDataProducer
         var request = (TestExecutionRequest)context.Request;
         var sessionUid = request.Session.SessionUid;
 
-        IReadOnlyList<string> cases = await _session.GetCasesAsync(context.CancellationToken).ConfigureAwait(false);
-
-        if (_session.Options.Limit is { } limit) cases = cases.Take(limit).ToList();
+        var allCases = await _session.GetCasesAsync(context.CancellationToken).ConfigureAwait(false);
+        IReadOnlyList<string> cases = _session.Options.Limit is { } limit ? allCases.Take(limit).ToList() : allCases;
 
         var nodes = (from name in cases
                      from backend in _session.Options.Backends
@@ -60,12 +59,12 @@ internal sealed class GodotTestFramework : ITestFramework, IDataProducer
         }
 
         foreach (var group in nodes.GroupBy(node => node.Backend))
-            await ExecuteBackendAsync(context, sessionUid, group.Key, group.ToList(), cases, context.CancellationToken).ConfigureAwait(false);
+            await ExecuteBackendAsync(context, sessionUid, group.Key, group.ToList(), allCases, context.CancellationToken).ConfigureAwait(false);
 
         context.Complete();
     }
 
-    private async Task ExecuteBackendAsync(ExecuteRequestContext context, SessionUid sessionUid, TestBackend backend, List<Node> nodes, IReadOnlyList<string> cases, CancellationToken cancellationToken)
+    private async Task ExecuteBackendAsync(ExecuteRequestContext context, SessionUid sessionUid, TestBackend backend, List<Node> nodes, IReadOnlyList<string> allCases, CancellationToken cancellationToken)
     {
         var endpoint = backend == TestBackend.Jit ? _session.Options.JitEndpoint : _session.Options.AotEndpoint;
 
@@ -81,10 +80,12 @@ internal sealed class GodotTestFramework : ITestFramework, IDataProducer
 
             var nativeCases = await _session.ListCasesAsync(endpoint, cancellationToken).ConfigureAwait(false);
 
-            if (!nativeCases.SequenceEqual(cases))
+            // Compared against the full case list, not the selected subset, so a limited run is not mistaken for a
+            // binary that is missing cases.
+            if (!nativeCases.SequenceEqual(allCases))
             {
-                var missing = cases.Except(nativeCases).ToList();
-                var extra = nativeCases.Except(cases).ToList();
+                var missing = allCases.Except(nativeCases).ToList();
+                var extra = nativeCases.Except(allCases).ToList();
                 var explanation = $"the exported binary does not run the same cases as the JIT build (missing: {Describe(missing)}, extra: {Describe(extra)})";
 
                 foreach (var node in nodes) await PublishAsync(context, sessionUid, node, new ErrorTestNodeStateProperty(explanation), null).ConfigureAwait(false);
