@@ -34,6 +34,16 @@ internal sealed class RunnerOptions
     public required string ExportPreset { get; init; }
 
     /// <summary>
+    /// The preset Godot needs for the current platform when none is configured.
+    /// </summary>
+    private static string DefaultExportPreset => OperatingSystem.IsWindows() ? "Windows Desktop" : "Linux";
+
+    /// <summary>
+    /// Exported games keep the platform's binary name; Godot adds nothing on Unix.
+    /// </summary>
+    private static string DefaultExportedBinaryName => OperatingSystem.IsWindows() ? "GDTask.Tests.exe" : "GDTask.Tests";
+
+    /// <summary>
     /// An exported binary supplied from outside, in which case the runner does not export anything itself.
     /// </summary>
     public string? ExportedBinaryOverride { get; init; }
@@ -74,9 +84,9 @@ internal sealed class RunnerOptions
         return new RunnerOptions
         {
             ProjectPath = projectPath,
-            ExportedBinaryPath = string.IsNullOrEmpty(exported) ? Path.Combine(repositoryRoot, ".build", "GDTask.Tests.exe") : ResolvePath(exported, repositoryRoot),
+            ExportedBinaryPath = string.IsNullOrEmpty(exported) ? Path.Combine(repositoryRoot, ".build", DefaultExportedBinaryName) : ResolvePath(exported, repositoryRoot),
             ExportedBinaryOverride = string.IsNullOrEmpty(exported) ? null : ResolvePath(exported, repositoryRoot),
-            ExportPreset = Environment.GetEnvironmentVariable("GDTASK_TESTS_EXPORT_PRESET") ?? "Windows Desktop",
+            ExportPreset = Environment.GetEnvironmentVariable("GDTASK_TESTS_EXPORT_PRESET") ?? DefaultExportPreset,
             Backends = ResolveBackends(Environment.GetEnvironmentVariable("GDTASK_TESTS_BACKEND")),
             TimeoutSeconds = int.TryParse(Environment.GetEnvironmentVariable("GDTASK_TESTS_TIMEOUT"), out var timeoutSeconds) ? timeoutSeconds : 900,
             Limit = int.TryParse(Environment.GetEnvironmentVariable("GDTASK_TESTS_LIMIT"), out var limit) ? limit : null,

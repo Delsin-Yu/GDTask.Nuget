@@ -10,6 +10,10 @@
     <!-- Native AOT switch: only `dotnet publish` is affected, which is what the Godot exporter runs. -->
     <PublishAot Condition="'$(PublishAot)' == ''">true</PublishAot>
   </PropertyGroup>
+  <PropertyGroup Condition="$(PublishAot) == 'true' and ($(RuntimeIdentifier.StartsWith('android')) or $(RuntimeIdentifier.StartsWith('linux')))">
+    <!-- Workaround for the Godot native library name bug on Linux and Android. -->
+    <UseNativeLibPrefix>false</UseNativeLibPrefix>
+  </PropertyGroup>
   <ItemGroup>
     <!-- Emits GeneratedTestCases.All at compile time; nothing is discovered reflectively at run time. -->
     <ProjectReference Include="../GDTask.Testing.Generator/GDTask.Testing.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />

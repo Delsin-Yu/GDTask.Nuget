@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,7 +11,7 @@ using System.Threading.Tasks;
 namespace GDTaskTests.Runner;
 
 /// <summary>
-/// Talks to an engine process: lists cases, runs a batch, and exports the native binary.
+/// Talks to an engine process: lists cases and runs a batch.
 /// The suite only ever runs inside the engine, so every .NET test entry point has to become a bridge like this.
 /// </summary>
 internal sealed partial class GodotEngine(RunnerOptions options)
@@ -73,6 +74,29 @@ internal sealed partial class GodotEngine(RunnerOptions options)
         return new EngineRun(run.ExitCode, results, run.Lines, run.LogPath, ReadNativeFlag(run.Lines));
     }
 
+    /// <summary>
+    /// Reads the harness' own report of whether it is running as native code, so a JIT export cannot pass as AOT.
+    /// </summary>
+    public static bool? ReadNativeFlag(string[] lines)
+    {
+        foreach (var line in lines)
+        {
+            var match = AotPattern.Match(line);
+
+            if (match.Success) return string.Equals(match.Groups["value"].Value, "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return null;
+    }
+
+    public static ProcessStartInfo CreateStartInfo(string executable) => new(executable)
+    {
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        CreateNoWindow = true,
+    };
+
     private async Task<ProcessRun> ExecuteAsync(EngineEndpoint endpoint, string? extraFlag, IReadOnlyList<string>? include, CancellationToken cancellationToken)
     {
         var logPath = Path.Combine(Path.GetTempPath(), "gdtask-engine-" + Guid.NewGuid().ToString("N") + ".log");
@@ -101,7 +125,24 @@ internal sealed partial class GodotEngine(RunnerOptions options)
         var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
 
-        var exitCode = await WaitAsync(process, cancellationToken).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
+
+        int exitCode;
+
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            exitCode = process.ExitCode;
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(true); }
+            catch { }
+
+            throw new TimeoutException($"the engine did not finish within {options.TimeoutSeconds}s");
+        }
+
         var lines = File.Exists(logPath) ? await File.ReadAllLinesAsync(logPath, cancellationToken).ConfigureAwait(false) : [];
 
         if (lines.Length == 0)
@@ -112,48 +153,6 @@ internal sealed partial class GodotEngine(RunnerOptions options)
 
         return new ProcessRun(exitCode, lines, logPath);
     }
-
-    private async Task<int> WaitAsync(Process process, CancellationToken cancellationToken)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
-
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            return process.ExitCode;
-        }
-        catch (OperationCanceledException)
-        {
-            try { process.Kill(true); }
-            catch { }
-
-            throw new TimeoutException($"the engine did not finish within {options.TimeoutSeconds}s");
-        }
-    }
-
-    /// <summary>
-    /// Reads the harness' own report of whether it is running as native code, so a JIT export cannot pass as AOT.
-    /// </summary>
-    private static bool? ReadNativeFlag(string[] lines)
-    {
-        foreach (var line in lines)
-        {
-            var match = AotPattern.Match(line);
-
-            if (match.Success) return string.Equals(match.Groups["value"].Value, "true", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return null;
-    }
-
-    private static ProcessStartInfo CreateStartInfo(string executable) => new(executable)
-    {
-        UseShellExecute = false,
-        RedirectStandardOutput = true,
-        RedirectStandardError = true,
-        CreateNoWindow = true,
-    };
 
     internal sealed record ProcessRun(int ExitCode, string[] Lines, string LogPath);
 }
@@ -178,13 +177,7 @@ internal sealed class GodotExporter(RunnerOptions options)
 
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
-        var startInfo = new ProcessStartInfo(options.RequireEditor())
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
+        var startInfo = GodotEngine.CreateStartInfo(options.RequireEditor());
 
         startInfo.ArgumentList.Add("--headless");
         startInfo.ArgumentList.Add("--path");
@@ -195,34 +188,80 @@ internal sealed class GodotExporter(RunnerOptions options)
 
         using var process = new Process { StartInfo = startInfo };
 
+        var output = new StringBuilder();
+        var completed = false;
+
+        process.OutputDataReceived += (_, args) =>
+        {
+            if (args.Data is null) return;
+
+            lock (output) output.AppendLine(args.Data);
+
+            if (args.Data.Contains("savepack", StringComparison.OrdinalIgnoreCase) && args.Data.Contains("DONE", StringComparison.Ordinal))
+                completed = true;
+        };
+
+        process.ErrorDataReceived += (_, args) =>
+        {
+            if (args.Data is null) return;
+
+            lock (output) output.AppendLine(args.Data);
+        };
+
         process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
 
-        var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+        // The editor occasionally writes the binary and then never exits. Treat the last export step as the end and
+        // stop the process, instead of waiting for an exit that may never come.
+        var startedAt = DateTime.UtcNow;
+        var killed = false;
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
-
-        int exitCode;
-
-        try
+        while (!process.HasExited)
         {
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            exitCode = process.ExitCode;
+            if (cancellationToken.IsCancellationRequested)
+            {
+                Kill(process);
+                return "the export was cancelled";
+            }
+
+            if (completed && SafeLength(binary) > 0)
+            {
+                Kill(process);
+                killed = true;
+                break;
+            }
+
+            if ((DateTime.UtcNow - startedAt).TotalSeconds > options.TimeoutSeconds)
+            {
+                Kill(process);
+                return $"the export did not finish within {options.TimeoutSeconds}s";
+            }
+
+            await Task.Delay(250, CancellationToken.None).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
-        {
-            try { process.Kill(true); }
-            catch { }
 
-            return $"the export did not finish within {options.TimeoutSeconds}s";
-        }
+        string log;
 
-        var output = (await stdout.ConfigureAwait(false)) + (await stderr.ConfigureAwait(false));
+        lock (output) log = output.ToString();
 
-        if (exitCode == 0 && File.Exists(binary)) return null;
+        if (SafeLength(binary) > 0) return null;
 
-        return $"the export failed (exit code {exitCode}) and produced no binary at {binary}. Check that the export template for this editor version is installed (Editor, Manage Export Templates) and that the preset '{options.ExportPreset}' exists.{Environment.NewLine}{output.Trim()}";
+        var reason = killed ? "the editor stopped responding and was ended" : "the export failed";
+
+        return $"{reason} and produced no binary at {binary}. Check that the export template for this editor version is installed (Editor, Manage Export Templates) and that the preset '{options.ExportPreset}' exists.{Environment.NewLine}{log.Trim()}";
+    }
+
+    private static long SafeLength(string path)
+    {
+        try { return File.Exists(path) ? new FileInfo(path).Length : 0; }
+        catch { return 0; }
+    }
+
+    private static void Kill(Process process)
+    {
+        try { process.Kill(true); }
+        catch { }
     }
 
     private static void TryDelete(string path)
