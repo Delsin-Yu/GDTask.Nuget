@@ -64,6 +64,8 @@ For Package Manager Console:
 NuGet\Install-Package GDTask
 ```
 
+Native AOT exports are supported. The package declares its own trimming requirements, so no additional `<TrimmerRootAssembly>` entry for `GDTask` is needed; keep the roots Godot's AOT export already requires (`GodotSharp` and your game assembly).
+
 ## Basic API usage
 
 For more detailed usage, see **[Unit Tests](https://github.com/Delsin-Yu/GDTask.Nuget/tree/main/GDTask.Tests/test)**.
