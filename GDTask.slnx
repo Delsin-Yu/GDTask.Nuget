@@ -2,4 +2,5 @@
   <Project Path="GDTask/GDTask.csproj" />
   <Project Path="GDTask.Testing.Generator/GDTask.Testing.Generator.csproj" />
   <Project Path="GDTask.Tests/GDTask.Tests.csproj" />
+  <Project Path="GDTask.Tests.Runner/GDTask.Tests.Runner.csproj" />
 </Solution>

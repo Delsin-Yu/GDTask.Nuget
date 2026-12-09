@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <RootNamespace>GDTaskTests.Runner</RootNamespace>
+        <IsTestProject>true</IsTestProject>
+        <IsPackable>false</IsPackable>
+        <!-- ITestExecutionFilterProvider is still marked experimental in Microsoft.Testing.Platform 2.5.3; the version is pinned. -->
+        <NoWarn>$(NoWarn);TPEXP</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- The test run needs the repository layout to find the Godot project; bake it in, no path guessing. -->
+        <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+            <_Parameter1>GDTaskRepoRoot</_Parameter1>
+            <_Parameter2>$(MSBuildThisFileDirectory)</_Parameter2>
+        </AssemblyAttribute>
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Build ordering only: the engine runs the test project's assembly, so it must be built first. -->
+        <ProjectReference Include="../GDTask.Tests/GDTask.Tests.csproj" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.Testing.Platform" Version="2.5.3" />
+        <PackageReference Include="Microsoft.Testing.Platform.MSBuild" Version="2.5.3" />
+        <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
+    </ItemGroup>
+</Project>

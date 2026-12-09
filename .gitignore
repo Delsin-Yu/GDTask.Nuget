@@ -37,3 +37,6 @@ tests/metadata.json
 GDTask/nupkg
 .github
 *.csproj.old
+
+# dotnet test output
+TestResults/

@@ -1,139 +1,82 @@
 <#
 .SYNOPSIS
-    Runs the GDTask test suite, in the editor (JIT) or as an exported native AOT binary.
+    Runs the GDTask test suite through the Microsoft.Testing.Platform runner.
 
 .DESCRIPTION
-    The test project is a Godot project: the harness runs the compile time generated case registry on the
-    main thread, writes one `[TEST]` line per case to a log file, and drives the process exit code
-    (0 all green, 1 a case failed, 2 a case hung, 3 the host itself threw).
-
-    The case registry is produced by GDTask.Testing.Generator, so an AOT build runs exactly the same cases as
-    a JIT build: nothing is discovered reflectively.
+    The suite only runs inside the Godot engine, so the runner is a thin MTP application that launches the
+    engine and maps its log to test nodes. This script is only responsible for the parts the runner cannot do:
+    building, exporting the native binary for -Aot, and handing over the engine settings through the
+    GDTASK_TESTS_* environment variables.
 
 .EXAMPLE
     .\run-tests.ps1
 
 .EXAMPLE
-    .\run-tests.ps1 -Aot
+    .\run-tests.ps1 -Filter "FullyQualifiedName~GDTaskTest_Delay"
 
 .EXAMPLE
-    .\run-tests.ps1 -Filter WhenAll
+    .\run-tests.ps1 -Aot -Trx
 #>
 param(
     [string] $Godot = $env:GODOT4,
     [string] $Filter,
-    [int] $Limit,
-    [int] $MaxFps,
     [switch] $Aot,
     [string] $ExportPreset = "Windows Desktop",
-    [string] $ExportedExe,
-    [switch] $SkipBuild,
-    [int] $TimeoutSeconds = 600
+    [int] $Limit,
+    [int] $MaxFps,
+    [int] $TimeoutSeconds = 900,
+    [switch] $Trx,
+    [string] $Configuration = "Debug",
+    [switch] $SkipBuild
 )
 
 $ErrorActionPreference = "Stop"
 
 $projectRoot = $PSScriptRoot
-$projectFile = Join-Path $projectRoot "GDTask.Tests.csproj"
 $repoRoot = Split-Path $projectRoot -Parent
-$logPath = Join-Path ([System.IO.Path]::GetTempPath()) "gdtask-tests.log"
-
-if (-not $Godot) {
-    $candidate = "E:\Godot\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe"
-    if (Test-Path $candidate) { $Godot = $candidate }
-}
-
-if (-not $Godot -or -not (Test-Path $Godot)) {
-    throw "Godot editor not found. Set GODOT4 or pass -Godot <path to the .NET console build>."
-}
+$runnerProject = Join-Path $repoRoot "GDTask.Tests.Runner/GDTask.Tests.Runner.csproj"
+$runnerAssembly = Join-Path $repoRoot "GDTask.Tests.Runner/bin/$Configuration/net10.0/GDTask.Tests.Runner.dll"
+$exportedBinary = Join-Path $repoRoot ".build/GDTask.Tests.exe"
 
 if (-not $SkipBuild) {
     Write-Host "=== build ===" -ForegroundColor Cyan
-    & dotnet build $projectFile -v q --nologo
-    if ($LASTEXITCODE -ne 0) { throw "build failed" }
+    & dotnet build $runnerProject -c $Configuration -v q --nologo
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
+
+if (-not (Test-Path $runnerAssembly)) {
+    throw "The runner assembly is missing: $runnerAssembly. Build it first, or drop -SkipBuild."
+}
+
+$env:GDTASK_TESTS_TIMEOUT = $TimeoutSeconds
+
+if ($Limit -gt 0) { $env:GDTASK_TESTS_LIMIT = $Limit }
+if ($MaxFps -gt 0) { $env:GDTASK_TESTS_MAX_FPS = $MaxFps }
 
 if ($Aot) {
-    if (-not $ExportedExe) { $ExportedExe = Join-Path $repoRoot ".build/GDTask.Tests.exe" }
+    if (-not $Godot -or -not (Test-Path $Godot)) { throw "The Godot editor is required to export. Set GODOT4, or pass -Godot <path to the .NET console build>." }
+
+    $Godot = (Resolve-Path $Godot).Path
 
     Write-Host "=== export ($ExportPreset) ===" -ForegroundColor Cyan
-    & $Godot --headless --path $projectRoot --export-release $ExportPreset $ExportedExe
-    if ($LASTEXITCODE -ne 0) { throw "export failed" }
-    if (-not (Test-Path $ExportedExe)) { throw "export produced no binary at $ExportedExe" }
-}
+    & $Godot --headless --path $projectRoot --export-release $ExportPreset $exportedBinary
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if (-not (Test-Path $exportedBinary)) { throw "export produced no binary at $exportedBinary" }
 
-$smokeArguments = @()
-if ($Filter) { $smokeArguments += "--test-filter=$Filter" }
-if ($Limit -gt 0) { $smokeArguments += "--test-limit=$Limit" }
-if ($MaxFps -gt 0) { $smokeArguments += "--test-max-fps=$MaxFps" }
-$smokeArguments += "--test-log=$logPath"
-
-if ($ExportedExe) {
-    $executable = (Resolve-Path $ExportedExe).Path
-    $arguments = @("--headless", "--") + $smokeArguments
-    $label = "AOT"
+    $env:GDTASK_TESTS_EXPORTED_EXE = $exportedBinary
 } else {
-    $executable = $Godot
-    $arguments = @("--headless", "--path", $projectRoot, "--") + $smokeArguments
-    $label = "JIT"
+    if (-not $Godot -or -not (Test-Path $Godot)) { throw "The Godot editor is not configured. Set GODOT4 (or GDTASK_TESTS_GODOT), or pass -Godot <path to the .NET console build>." }
+
+    $env:GDTASK_TESTS_GODOT = (Resolve-Path $Godot).Path
 }
 
-Write-Host "=== $label ===" -ForegroundColor Cyan
+$runnerArguments = @($runnerAssembly, "--output", "detailed")
 
-Remove-Item $logPath -ErrorAction SilentlyContinue
+if ($Filter) { $runnerArguments += @("--filter", $Filter) }
+if ($Trx) { $runnerArguments += "--report-trx" }
 
-# Poll instead of -Wait so a binary that never reaches managed code cannot hang the run.
-$process = Start-Process -FilePath $executable -ArgumentList $arguments -PassThru
-$deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+Write-Host "=== run ($(if ($Aot) { "AOT" } else { "JIT" })) ===" -ForegroundColor Cyan
 
-while (-not $process.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+& dotnet @runnerArguments
 
-if ($process.HasExited) {
-    $process.WaitForExit()
-    $process.Refresh()
-    $exitCode = $process.ExitCode
-} else {
-    $process.Kill()
-    $exitCode = 4
-    Write-Host "the run did not exit within ${TimeoutSeconds}s, killed" -ForegroundColor Red
-}
-
-if (Test-Path $logPath) {
-    Get-Content $logPath | Where-Object { $_.StartsWith("[TEST] ") } | ForEach-Object {
-        if ($_ -match '^\[TEST\] (FAIL|HANG)') { Write-Host $_ -ForegroundColor Red }
-        elseif ($_ -match '^\[TEST\] PASS') { Write-Host $_ -ForegroundColor DarkGray }
-        else { Write-Host $_ }
-    }
-    Write-Host "log: $logPath"
-} else {
-    Write-Host "no test log was written, the process never reached the test host" -ForegroundColor Red
-}
-
-# The process exit code stays authoritative: a crash after every case reported green is a real failure worth
-# seeing, not something to paper over. The DONE line is only used to cross check the two.
-$done = $null
-if (Test-Path $logPath) { $done = Get-Content $logPath | Where-Object { $_ -match '^\[TEST\] DONE ' } | Select-Object -Last 1 }
-
-if ($done -and $done -match 'passed=(\d+) failed=(\d+)') {
-    $failed = [int]$Matches[2]
-
-    if ($failed -eq 0 -and $exitCode -ne 0) {
-        Write-Host "process exited with $exitCode although every case reported green (teardown regression)" -ForegroundColor Red
-    }
-
-    if ($failed -gt 0 -and $exitCode -eq 0) { $exitCode = 1 }
-}
-
-$meaning = switch ($exitCode) {
-    0 { "all green" }
-    1 { "case failure" }
-    2 { "case hang" }
-    3 { "host failure" }
-    4 { "process timeout" }
-    5 { "no result" }
-    default { "unexpected exit code" }
-}
-
-Write-Host "$label exit=$exitCode ($meaning)" -ForegroundColor ($(if ($exitCode -eq 0) { "Green" } else { "Red" }))
-
-exit $exitCode
+exit $LASTEXITCODE

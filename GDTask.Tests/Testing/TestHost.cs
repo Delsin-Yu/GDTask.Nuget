@@ -40,6 +40,8 @@ internal sealed class TestHost : IDisposable
     private int _mainThreadId;
     private string? _filter;
     private bool _finished;
+    private HashSet<string>? _include;
+    private bool _listOnly;
     private volatile string _currentCase = "<startup>";
 
     public TestHost(Node owner, string label, string tag)
@@ -98,11 +100,13 @@ internal sealed class TestHost : IDisposable
     {
         _tree = _owner.GetTree();
         _mainThreadId = Environment.CurrentManagedThreadId;
-        _filter = ReadArgument("--test-filter=") ?? ReadArgument("--smoke-filter=");
+        _filter = ReadArgument("--test-filter=");
         _limit = ReadIntArgument("--test-limit=") ?? int.MaxValue;
+        _include = ParseInclude(ReadArgument("--test-include="));
+        _listOnly = HasFlag("--test-list");
         var maxFps = ReadIntArgument("--test-max-fps=");
         if (maxFps is > 0) Engine.MaxFps = maxFps.Value;
-        _log = new TestLog(ReadArgument("--test-log=") ?? ReadArgument("--smoke-log=") ?? Path.Combine(ProjectSettings.GlobalizePath("user://"), _label + ".log"));
+        _log = new TestLog(ReadArgument("--test-log=") ?? Path.Combine(ProjectSettings.GlobalizePath("user://"), _label + ".log"));
         _watchdog = new System.Threading.Timer(OnWatchdog, null, Timeout.Infinite, Timeout.Infinite);
 
         // Unobserved GDTask exceptions are reported through GD.PushError, a native call, and the finalizers
@@ -112,6 +116,16 @@ internal sealed class TestHost : IDisposable
 
         Log($"[{_tag}] info log={_log.FilePath}");
         Log($"[{_tag}] info label={_label} backend={RuntimeInformation.FrameworkDescription} aot={!RuntimeFeature.IsDynamicCodeSupported} mainThreadId={_mainThreadId} maxFps={Engine.MaxFps}");
+
+        // Listing cases is a tool mode used by the .NET test runner: no engine work, just names.
+        if (_listOnly)
+        {
+            foreach (var entry in entries) Log($"[{_tag}] LIST {entry.Name}");
+
+            Log($"[{_tag}] DONE listed={entries.Count}");
+            Finish(0);
+            return;
+        }
 
         _ = RunAsync(entries);
     }
@@ -149,6 +163,12 @@ internal sealed class TestHost : IDisposable
                 }
 
                 if (executed >= _limit) break;
+
+                if (_include is not null && !_include.Contains(entry.Name))
+                {
+                    skipped++;
+                    continue;
+                }
 
                 executed++;
 
@@ -235,6 +255,30 @@ internal sealed class TestHost : IDisposable
     }
 
     private static int? ReadIntArgument(string prefix) => int.TryParse(ReadArgument(prefix), out var value) ? value : null;
+
+    private static HashSet<string>? ParseInclude(string? argument)
+    {
+        if (string.IsNullOrEmpty(argument)) return null;
+
+        var include = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var name in argument.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) include.Add(name);
+
+        return include;
+    }
+
+    private static bool HasFlag(string flag)
+    {
+        foreach (var argument in OS.GetCmdlineArgs())
+            if (argument == flag)
+                return true;
+
+        foreach (var argument in OS.GetCmdlineUserArgs())
+            if (argument == flag)
+                return true;
+
+        return false;
+    }
 
     private static string? ReadArgument(string prefix)
     {
