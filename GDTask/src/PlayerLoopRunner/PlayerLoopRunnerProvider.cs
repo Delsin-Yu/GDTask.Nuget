@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Godot;
@@ -83,6 +84,12 @@ partial class PlayerLoopRunnerProvider : Node
         }
     }
 
+    // The engine reaches both script classes reflectively, through their generated Godot class methods and the
+    // node callbacks it dispatches. Nothing in managed code calls those members, so an AOT build would trim them
+    // and the player loop would never tick. This is the declaration that keeps them; it lives on EnsureInitialized
+    // because that method is on the path of every public API that needs the player loop.
+    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(PlayerLoopRunnerProvider))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(IsolatedGDTaskPlayerLoopRunner))]
     private static void EnsureInitialized()
     {
         RuntimeChecker.ThrowIfEditor();
