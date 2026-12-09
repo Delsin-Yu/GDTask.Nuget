@@ -10,10 +10,10 @@ using System.Threading.Tasks;
 namespace GDTaskTests.Runner;
 
 /// <summary>
-/// Drives the Godot process: lists cases, runs a selected batch, and parses the harness log into results.
+/// Talks to an engine process: lists cases, runs a batch, and exports the native binary.
 /// The suite only ever runs inside the engine, so every .NET test entry point has to become a bridge like this.
 /// </summary>
-internal sealed partial class GodotEngine(EngineOptions options)
+internal sealed partial class GodotEngine(RunnerOptions options)
 {
     private const string ListPrefix = "[TEST] LIST ";
 
@@ -29,11 +29,9 @@ internal sealed partial class GodotEngine(EngineOptions options)
     [GeneratedRegex(@"\baot=(?<value>true|false)\b", RegexOptions.IgnoreCase)]
     private static partial Regex AotPattern { get; }
 
-    private readonly EngineOptions _options = options;
-
-    public async Task<IReadOnlyList<string>> ListCasesAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> ListCasesAsync(EngineEndpoint endpoint, CancellationToken cancellationToken)
     {
-        var run = await ExecuteAsync("--test-list", null, cancellationToken);
+        var run = await ExecuteAsync(endpoint, "--test-list", null, cancellationToken);
 
         return run.Lines
             .Where(line => line.StartsWith(ListPrefix, StringComparison.Ordinal))
@@ -44,9 +42,9 @@ internal sealed partial class GodotEngine(EngineOptions options)
             .ToList();
     }
 
-    public async Task<EngineRun> RunAsync(IReadOnlyList<string> caseNames, CancellationToken cancellationToken)
+    public async Task<EngineRun> RunAsync(EngineEndpoint endpoint, IReadOnlyList<string> caseNames, CancellationToken cancellationToken)
     {
-        var run = await ExecuteAsync(null, caseNames, cancellationToken);
+        var run = await ExecuteAsync(endpoint, null, caseNames, cancellationToken);
         var results = new Dictionary<string, CaseResult>(StringComparer.Ordinal);
 
         foreach (var line in run.Lines)
@@ -75,6 +73,65 @@ internal sealed partial class GodotEngine(EngineOptions options)
         return new EngineRun(run.ExitCode, results, run.Lines, run.LogPath, ReadNativeFlag(run.Lines));
     }
 
+    private async Task<ProcessRun> ExecuteAsync(EngineEndpoint endpoint, string? extraFlag, IReadOnlyList<string>? include, CancellationToken cancellationToken)
+    {
+        var logPath = Path.Combine(Path.GetTempPath(), "gdtask-engine-" + Guid.NewGuid().ToString("N") + ".log");
+
+        var startInfo = CreateStartInfo(endpoint.Executable);
+
+        startInfo.ArgumentList.Add("--headless");
+
+        if (endpoint.ProjectPath is not null)
+        {
+            startInfo.ArgumentList.Add("--path");
+            startInfo.ArgumentList.Add(endpoint.ProjectPath);
+        }
+
+        startInfo.ArgumentList.Add("--");
+        startInfo.ArgumentList.Add("--test-log=" + logPath);
+
+        if (extraFlag is not null) startInfo.ArgumentList.Add(extraFlag);
+        if (include is not null) startInfo.ArgumentList.Add("--test-include=" + string.Join("|", include));
+        if (options.MaxFps is { } maxFps) startInfo.ArgumentList.Add("--test-max-fps=" + maxFps);
+
+        using var process = new Process { StartInfo = startInfo };
+
+        process.Start();
+
+        var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+
+        var exitCode = await WaitAsync(process, cancellationToken).ConfigureAwait(false);
+        var lines = File.Exists(logPath) ? await File.ReadAllLinesAsync(logPath, cancellationToken).ConfigureAwait(false) : [];
+
+        if (lines.Length == 0)
+        {
+            var output = (await stdout.ConfigureAwait(false)) + (await stderr.ConfigureAwait(false));
+            lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        return new ProcessRun(exitCode, lines, logPath);
+    }
+
+    private async Task<int> WaitAsync(Process process, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
+
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            return process.ExitCode;
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(true); }
+            catch { }
+
+            throw new TimeoutException($"the engine did not finish within {options.TimeoutSeconds}s");
+        }
+    }
+
     /// <summary>
     /// Reads the harness' own report of whether it is running as native code, so a JIT export cannot pass as AOT.
     /// </summary>
@@ -90,11 +147,38 @@ internal sealed partial class GodotEngine(EngineOptions options)
         return null;
     }
 
-    private async Task<ProcessRun> ExecuteAsync(string? extraFlag, IReadOnlyList<string>? include, CancellationToken cancellationToken)
+    private static ProcessStartInfo CreateStartInfo(string executable) => new(executable)
     {
-        var logPath = Path.Combine(Path.GetTempPath(), "gdtask-engine-" + Guid.NewGuid().ToString("N") + ".log");
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        CreateNoWindow = true,
+    };
 
-        var startInfo = new ProcessStartInfo(_options.Executable)
+    internal sealed record ProcessRun(int ExitCode, string[] Lines, string LogPath);
+}
+
+/// <summary>
+/// Produces the native binary the AOT backend runs. Exporting lives here rather than in a script so that a plain
+/// `dotnet test` covers both runtimes without a separate step.
+/// </summary>
+internal sealed class GodotExporter(RunnerOptions options)
+{
+    /// <summary>
+    /// Exports the project and returns null on success, or the engine's own explanation on failure.
+    /// </summary>
+    public async Task<string?> ExportAsync(CancellationToken cancellationToken)
+    {
+        var binary = options.ExportedBinaryPath;
+
+        // A leftover binary from an earlier export would make a failed export look successful.
+        TryDelete(binary);
+
+        var directory = Path.GetDirectoryName(binary);
+
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+        var startInfo = new ProcessStartInfo(options.RequireEditor())
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -103,19 +187,11 @@ internal sealed partial class GodotEngine(EngineOptions options)
         };
 
         startInfo.ArgumentList.Add("--headless");
-
-        if (_options.ProjectPath is not null)
-        {
-            startInfo.ArgumentList.Add("--path");
-            startInfo.ArgumentList.Add(_options.ProjectPath);
-        }
-
-        startInfo.ArgumentList.Add("--");
-        startInfo.ArgumentList.Add("--test-log=" + logPath);
-
-        if (extraFlag is not null) startInfo.ArgumentList.Add(extraFlag);
-        if (include is not null) startInfo.ArgumentList.Add("--test-include=" + string.Join("|", include));
-        if (_options.MaxFps is { } maxFps) startInfo.ArgumentList.Add("--test-max-fps=" + maxFps);
+        startInfo.ArgumentList.Add("--path");
+        startInfo.ArgumentList.Add(options.ProjectPath);
+        startInfo.ArgumentList.Add("--export-release");
+        startInfo.ArgumentList.Add(options.ExportPreset);
+        startInfo.ArgumentList.Add(binary);
 
         using var process = new Process { StartInfo = startInfo };
 
@@ -125,33 +201,41 @@ internal sealed partial class GodotEngine(EngineOptions options)
         var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(_options.TimeoutSeconds));
+        timeout.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
+
+        int exitCode;
 
         try
         {
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            exitCode = process.ExitCode;
         }
         catch (OperationCanceledException)
         {
             try { process.Kill(true); }
             catch { }
 
-            throw new TimeoutException($"the engine did not finish within {_options.TimeoutSeconds}s");
+            return $"the export did not finish within {options.TimeoutSeconds}s";
         }
 
-        var exitCode = process.ExitCode;
-        var lines = File.Exists(logPath) ? await File.ReadAllLinesAsync(logPath, cancellationToken).ConfigureAwait(false) : [];
+        var output = (await stdout.ConfigureAwait(false)) + (await stderr.ConfigureAwait(false));
 
-        if (lines.Length == 0)
-        {
-            var output = (await stdout.ConfigureAwait(false)) + (await stderr.ConfigureAwait(false));
-            lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        }
+        if (exitCode == 0 && File.Exists(binary)) return null;
 
-        return new ProcessRun(exitCode, lines, logPath);
+        return $"the export failed (exit code {exitCode}) and produced no binary at {binary}. Check that the export template for this editor version is installed (Editor, Manage Export Templates) and that the preset '{options.ExportPreset}' exists.{Environment.NewLine}{output.Trim()}";
     }
 
-    internal sealed record ProcessRun(int ExitCode, string[] Lines, string LogPath);
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            // A locked file will fail the export anyway; nothing useful to do here.
+        }
+    }
 }
 
 internal sealed record CaseResult(bool Passed, string Message, TimeSpan Duration);

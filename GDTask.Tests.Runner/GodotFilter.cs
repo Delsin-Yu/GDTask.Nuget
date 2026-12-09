@@ -128,7 +128,6 @@ internal sealed class GodotFilterExpression
 internal sealed class GodotFilterProvider : ITestExecutionFilterProvider
 {
     private readonly ICommandLineOptions _commandLineOptions;
-    private readonly GodotCaseCatalog _catalog = GodotCaseCatalog.Instance;
 
     public GodotFilterProvider(ICommandLineOptions commandLineOptions) => _commandLineOptions = commandLineOptions;
 
@@ -150,8 +149,16 @@ internal sealed class GodotFilterProvider : ITestExecutionFilterProvider
 
         if (!GodotFilterExpression.TryParse(arguments.FirstOrDefault(), out var expression, out _) || expression is null) return null;
 
-        var cases = await _catalog.GetAsync().ConfigureAwait(false);
+        var session = GodotSession.Instance;
+        var cases = await session.GetCasesAsync(cancellationToken).ConfigureAwait(false);
 
-        return new TestNodeUidListFilter(cases.Where(expression.Matches).Select(name => new TestNodeUid(name)).ToArray());
+        // Every case reports once per enabled backend, so the filter has to resolve against those node names.
+        var uids = (from name in cases
+                    from backend in session.Options.Backends
+                    let display = RunnerOptions.DisplayName(name, backend)
+                    where expression.Matches(display)
+                    select new TestNodeUid(display)).ToArray();
+
+        return new TestNodeUidListFilter(uids);
     }
 }
