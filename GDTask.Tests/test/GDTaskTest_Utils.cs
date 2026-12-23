@@ -79,6 +79,14 @@ public class GDTaskTest_Utils
     }
 
     [TestCase, RequireGodotRuntime]
+    public static void Exception_IsOperationCanceledException()
+    {
+        Assertions.AssertThat(new OperationCanceledException().IsOperationCanceledException()).IsTrue();
+        Assertions.AssertThat(new TaskCanceledException().IsOperationCanceledException()).IsTrue();
+        Assertions.AssertThat(new ExpectedException().IsOperationCanceledException()).IsFalse();
+    }
+
+    [TestCase, RequireGodotRuntime]
     public static async Task GDTask_AttachExternalCancellation_CancelTokenAfterUse()
     {
         await Constants.WaitForTaskReadyAsync();

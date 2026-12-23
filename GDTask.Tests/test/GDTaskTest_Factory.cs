@@ -197,6 +197,47 @@ public partial class GDTaskTest_Factory
     }
 
     [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_Create_Token()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        using var source = new CancellationTokenSource();
+        var received = CancellationToken.None;
+        using (new ScopedStopwatch())
+        {
+            await GDTask.Create(
+                async cancellationToken =>
+                {
+                    received = cancellationToken;
+                    await Constants.Delay(cancellationToken);
+                },
+                source.Token
+            );
+        }
+
+        Assertions.AssertThat(received).IsEqual(source.Token);
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_Create_State()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var received = 0;
+        using (new ScopedStopwatch())
+        {
+            await GDTask.Create(
+                Constants.ReturnValue,
+                async state =>
+                {
+                    received = state;
+                    await Constants.Delay();
+                }
+            );
+        }
+
+        Assertions.AssertThat(received).IsEqual(Constants.ReturnValue);
+    }
+
+    [TestCase, RequireGodotRuntime]
     public static async Task GDTask_Lazy()
     {
         await Constants.WaitForTaskReadyAsync();
@@ -324,6 +365,31 @@ public partial class GDTaskTest_Factory
     }
 
     [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_Action_State()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var received = 0;
+        var finished = false;
+        using (new ScopedStopwatch())
+        {
+            var call = GDTask.Action(
+                Constants.ReturnValue,
+                async state =>
+                {
+                    received = state;
+                    await Constants.Delay();
+                    finished = true;
+                }
+            );
+            Assertions.AssertThat(finished).IsFalse();
+            call();
+            await GDTask.WaitUntil(() => finished);
+        }
+
+        Assertions.AssertThat(received).IsEqual(Constants.ReturnValue);
+    }
+
+    [TestCase, RequireGodotRuntime]
     public static async Task GDTask_Defer()
     {
         await Constants.WaitForTaskReadyAsync();
@@ -359,6 +425,57 @@ public partial class GDTaskTest_Factory
 
         Assertions.AssertThat(started).IsFalse();
         
+        using (new ScopedStopwatch())
+        {
+            Assertions
+                .AssertThat(Constants.ReturnValue)
+                .IsEqual(await deferredTask);
+        }
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_Defer_State()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var received = 0;
+        var started = false;
+        var deferredTask = GDTask.Defer(
+            Constants.ReturnValue,
+            async state =>
+            {
+                started = true;
+                received = state;
+                await Constants.Delay();
+            }
+        );
+
+        Assertions.AssertThat(started).IsFalse();
+
+        using (new ScopedStopwatch())
+        {
+            await deferredTask;
+        }
+
+        Assertions.AssertThat(received).IsEqual(Constants.ReturnValue);
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_Defer_StateT()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var started = false;
+        var deferredTask = GDTask.Defer(
+            Constants.ReturnValue,
+            async state =>
+            {
+                started = true;
+                await Constants.Delay();
+                return state;
+            }
+        );
+
+        Assertions.AssertThat(started).IsFalse();
+
         using (new ScopedStopwatch())
         {
             Assertions

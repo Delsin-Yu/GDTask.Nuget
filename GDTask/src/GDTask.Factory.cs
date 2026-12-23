@@ -78,8 +78,27 @@ public partial struct GDTask
     /// <returns>A <see cref="GDTask" /> that represents the work to execute.</returns>
     public static GDTask Create(Func<GDTask> factory) => factory();
 
-    /// <inheritdoc cref="Create" />
+    /// <inheritdoc cref="Create(Func{GDTask})" />
     public static GDTask<T> Create<T>(Func<GDTask<T>> factory) => factory();
+
+    /// <summary>
+    /// Create the specified asynchronous work to run and returns a <see cref="GDTask" /> handle for that work,
+    /// passing it the given <see cref="CancellationToken" />.
+    /// </summary>
+    /// <param name="factory">The work to execute asynchronously</param>
+    /// <param name="cancellationToken">The cancellation token handed to the factory</param>
+    /// <returns>A <see cref="GDTask" /> that represents the work to execute.</returns>
+    public static GDTask Create(Func<CancellationToken, GDTask> factory, CancellationToken cancellationToken) => factory(cancellationToken);
+
+    /// <summary>
+    /// Create the specified asynchronous work to run and returns a <see cref="GDTask" /> handle for that work,
+    /// passing it the given state instead of capturing it in a closure.
+    /// </summary>
+    /// <param name="state">The value handed to the factory</param>
+    /// <param name="factory">The work to execute asynchronously</param>
+    /// <typeparam name="T">The type of the state</typeparam>
+    /// <returns>A <see cref="GDTask" /> that represents the work to execute.</returns>
+    public static GDTask Create<T>(T state, Func<T, GDTask> factory) => factory(state);
 
     /// <summary>
     /// Defers the creation of a specified asynchronous work until it's acquired.
@@ -119,12 +138,27 @@ public partial struct GDTask
     public static Action Action(Func<CancellationToken, GDTaskVoid> asyncAction, CancellationToken cancellationToken) => () => asyncAction(cancellationToken).Forget();
 
     /// <summary>
+    /// Creates a delegate that execute a lightweight task that does not have awaitable completion, with the
+    /// specified input value <typeparamref name="T" />.
+    /// </summary>
+    public static Action Action<T>(T state, Func<T, GDTaskVoid> asyncAction) => () => asyncAction(state).Forget();
+
+    /// <summary>
     /// Defers the creation of a specified asynchronous work when it's awaited.
     /// </summary>
     public static GDTask Defer(Func<GDTask> factory) => new(new DeferPromise(factory), 0);
 
     /// <inheritdoc cref="Defer" />
     public static GDTask<T> Defer<T>(Func<GDTask<T>> factory) => new(new DeferPromise<T>(factory), 0);
+
+    /// <summary>
+    /// Defers the creation of a specified asynchronous work when it's awaited, passing it the given state
+    /// instead of capturing it in a closure.
+    /// </summary>
+    public static GDTask Defer<TState>(TState state, Func<TState, GDTask> factory) => new(new DeferPromiseWithState<TState>(state, factory), 0);
+
+    /// <inheritdoc cref="Defer{TState}(TState,Func{TState,GDTask})" />
+    public static GDTask<TResult> Defer<TState, TResult>(TState state, Func<TState, GDTask<TResult>> factory) => new(new DeferPromiseWithState<TState, TResult>(state, factory), 0);
 
     /// <summary>
     /// Creates a task that never completes, with specified <see cref="CancellationToken" />.
@@ -269,6 +303,74 @@ public partial struct GDTask
             if (f != null)
             {
                 _task = f();
+                _awaiter = _task.GetAwaiter();
+            }
+
+            return _task.Status;
+        }
+
+        public void OnCompleted(Action<object> continuation, object state, short token) => _awaiter.SourceOnCompleted(continuation, state);
+
+        public GDTaskStatus UnsafeGetStatus() => _task.Status;
+    }
+
+    private sealed class DeferPromiseWithState<TState> : IGDTaskSource
+    {
+        private readonly TState _state;
+        private Func<TState, GDTask> _factory;
+        private Awaiter _awaiter;
+        private GDTask _task;
+
+        public DeferPromiseWithState(TState state, Func<TState, GDTask> factory)
+        {
+            _state = state;
+            _factory = factory;
+        }
+
+        public void GetResult(short token) => _awaiter.GetResult();
+
+        public GDTaskStatus GetStatus(short token)
+        {
+            var f = Interlocked.Exchange(ref _factory, null);
+
+            if (f != null)
+            {
+                _task = f(_state);
+                _awaiter = _task.GetAwaiter();
+            }
+
+            return _task.Status;
+        }
+
+        public void OnCompleted(Action<object> continuation, object state, short token) => _awaiter.SourceOnCompleted(continuation, state);
+
+        public GDTaskStatus UnsafeGetStatus() => _task.Status;
+    }
+
+    private sealed class DeferPromiseWithState<TState, TResult> : IGDTaskSource<TResult>
+    {
+        private readonly TState _state;
+        private Func<TState, GDTask<TResult>> _factory;
+        private GDTask<TResult>.Awaiter _awaiter;
+        private GDTask<TResult> _task;
+
+        public DeferPromiseWithState(TState state, Func<TState, GDTask<TResult>> factory)
+        {
+            _state = state;
+            _factory = factory;
+        }
+
+        public TResult GetResult(short token) => _awaiter.GetResult();
+
+        void IGDTaskSource.GetResult(short token) => _awaiter.GetResult();
+
+        public GDTaskStatus GetStatus(short token)
+        {
+            var f = Interlocked.Exchange(ref _factory, null);
+
+            if (f != null)
+            {
+                _task = f(_state);
                 _awaiter = _task.GetAwaiter();
             }
 
