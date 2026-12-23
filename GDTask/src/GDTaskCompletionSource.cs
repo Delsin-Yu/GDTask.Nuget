@@ -293,6 +293,7 @@ public class AutoResetGDTaskCompletionSource : IGDTaskSource, ITaskPoolNode<Auto
 
     private GDTaskCompletionSourceCore<AsyncUnit> _core;
     private AutoResetGDTaskCompletionSource _nextNode;
+    private short _version;
 
     private AutoResetGDTaskCompletionSource() { }
 
@@ -326,7 +327,7 @@ public class AutoResetGDTaskCompletionSource : IGDTaskSource, ITaskPoolNode<Auto
     /// </summary>
     /// <returns><see langword="true" /> if the operation was successful; otherwise, <see langword="false" />.</returns>
     [DebuggerHidden]
-    public bool TrySetResult() => _core.TrySetResult(AsyncUnit.Default);
+    public bool TrySetResult() => _version == _core.Version && _core.TrySetResult(AsyncUnit.Default);
 
     /// <summary>
     /// Attempts to transition the underlying <see cref="GDTask" /> into the <see cref="GDTaskStatus.Canceled" /> state.
@@ -334,7 +335,7 @@ public class AutoResetGDTaskCompletionSource : IGDTaskSource, ITaskPoolNode<Auto
     /// <param name="cancellationToken">The cancellation token to associate with the canceled task.</param>
     /// <returns><see langword="true" /> if the operation was successful; otherwise, <see langword="false" />.</returns>
     [DebuggerHidden]
-    public bool TrySetCanceled(CancellationToken cancellationToken = default) => _core.TrySetCanceled(cancellationToken);
+    public bool TrySetCanceled(CancellationToken cancellationToken = default) => _version == _core.Version && _core.TrySetCanceled(cancellationToken);
 
     /// <summary>
     /// Attempts to transition the underlying <see cref="GDTask" /> into the <see cref="GDTaskStatus.Faulted" /> state.
@@ -342,7 +343,7 @@ public class AutoResetGDTaskCompletionSource : IGDTaskSource, ITaskPoolNode<Auto
     /// <param name="exception">The exception to bind to the task.</param>
     /// <returns><see langword="true" /> if the operation was successful; otherwise, <see langword="false" />.</returns>
     [DebuggerHidden]
-    public bool TrySetException(Exception exception) => _core.TrySetException(exception);
+    public bool TrySetException(Exception exception) => _version == _core.Version && _core.TrySetException(exception);
 
     ref AutoResetGDTaskCompletionSource ITaskPoolNode<AutoResetGDTaskCompletionSource>.NextNode => ref _nextNode;
 
@@ -354,6 +355,7 @@ public class AutoResetGDTaskCompletionSource : IGDTaskSource, ITaskPoolNode<Auto
     public static AutoResetGDTaskCompletionSource Create()
     {
         if (!Pool.TryPop(out var result)) result = new();
+        result._version = result._core.Version;
         TaskTracker.TrackActiveTask(result, 2);
         return result;
     }
@@ -420,6 +422,7 @@ public class AutoResetGDTaskCompletionSource<T> : IGDTaskSource<T>, ITaskPoolNod
 
     private GDTaskCompletionSourceCore<T> _core;
     private AutoResetGDTaskCompletionSource<T> _nextNode;
+    private short _version;
 
     private AutoResetGDTaskCompletionSource() { }
 
@@ -457,7 +460,7 @@ public class AutoResetGDTaskCompletionSource<T> : IGDTaskSource<T>, ITaskPoolNod
     /// <param name="result">The result to set.</param>
     /// <returns><see langword="true" /> if the operation was successful; otherwise, <see langword="false" />.</returns>
     [DebuggerHidden]
-    public bool TrySetResult(T result) => _core.TrySetResult(result);
+    public bool TrySetResult(T result) => _version == _core.Version && _core.TrySetResult(result);
 
     /// <summary>
     /// Attempts to transition the underlying <see cref="GDTask{T}" /> into the <see cref="GDTaskStatus.Canceled" /> state.
@@ -465,7 +468,7 @@ public class AutoResetGDTaskCompletionSource<T> : IGDTaskSource<T>, ITaskPoolNod
     /// <param name="cancellationToken">The cancellation token to associate with the canceled task.</param>
     /// <returns><see langword="true" /> if the operation was successful; otherwise, <see langword="false" />.</returns>
     [DebuggerHidden]
-    public bool TrySetCanceled(CancellationToken cancellationToken = default) => _core.TrySetCanceled(cancellationToken);
+    public bool TrySetCanceled(CancellationToken cancellationToken = default) => _version == _core.Version && _core.TrySetCanceled(cancellationToken);
 
     /// <summary>
     /// Attempts to transition the underlying <see cref="GDTask{T}" /> into the <see cref="GDTaskStatus.Faulted" /> state.
@@ -473,7 +476,7 @@ public class AutoResetGDTaskCompletionSource<T> : IGDTaskSource<T>, ITaskPoolNod
     /// <param name="exception">The exception to bind to the task.</param>
     /// <returns><see langword="true" /> if the operation was successful; otherwise, <see langword="false" />.</returns>
     [DebuggerHidden]
-    public bool TrySetException(Exception exception) => _core.TrySetException(exception);
+    public bool TrySetException(Exception exception) => _version == _core.Version && _core.TrySetException(exception);
 
     ref AutoResetGDTaskCompletionSource<T> ITaskPoolNode<AutoResetGDTaskCompletionSource<T>>.NextNode => ref _nextNode;
 
@@ -485,6 +488,7 @@ public class AutoResetGDTaskCompletionSource<T> : IGDTaskSource<T>, ITaskPoolNod
     public static AutoResetGDTaskCompletionSource<T> Create()
     {
         if (!Pool.TryPop(out var result)) result = new();
+        result._version = result._core.Version;
         TaskTracker.TrackActiveTask(result, 2);
         return result;
     }

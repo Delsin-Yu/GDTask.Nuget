@@ -355,6 +355,66 @@ public class GDTaskTest_AutoResetCompletionSource
     }
 
     [TestCase, RequireGodotRuntime]
+    public static async Task AutoResetCompletionSource_StaleHandle_TrySetReturnsFalse()
+    {
+        await Constants.WaitForTaskReadyAsync();
+
+        var source = AutoResetGDTaskCompletionSource.Create();
+        var task = source.Task;
+        source.TrySetResult();
+        await task; // consumes the result and hands the instance back to the pool
+
+        bool staleResult, staleException, staleCanceled;
+        try
+        {
+            staleResult = source.TrySetResult();
+            staleException = source.TrySetException(new ExpectedException());
+            staleCanceled = source.TrySetCanceled();
+        }
+        finally
+        {
+            // Whatever the stale handle did, put the pooled instance back into a clean pending state so
+            // the rest of the suite keeps seeing a fresh source.
+            var reused = AutoResetGDTaskCompletionSource.Create();
+            reused.TrySetResult();
+            await reused.Task;
+        }
+
+        Assertions.AssertThat(staleResult).IsFalse();
+        Assertions.AssertThat(staleException).IsFalse();
+        Assertions.AssertThat(staleCanceled).IsFalse();
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task AutoResetCompletionSourceT_StaleHandle_TrySetReturnsFalse()
+    {
+        await Constants.WaitForTaskReadyAsync();
+
+        var source = AutoResetGDTaskCompletionSource<int>.Create();
+        var task = source.Task;
+        source.TrySetResult(Constants.ReturnValue);
+        Assertions.AssertThat(await task).IsEqual(Constants.ReturnValue);
+
+        bool staleResult, staleException, staleCanceled;
+        try
+        {
+            staleResult = source.TrySetResult(Constants.ReturnValue + 1);
+            staleException = source.TrySetException(new ExpectedException());
+            staleCanceled = source.TrySetCanceled();
+        }
+        finally
+        {
+            var reused = AutoResetGDTaskCompletionSource<int>.Create();
+            reused.TrySetResult(Constants.ReturnValue);
+            await reused.Task;
+        }
+
+        Assertions.AssertThat(staleResult).IsFalse();
+        Assertions.AssertThat(staleException).IsFalse();
+        Assertions.AssertThat(staleCanceled).IsFalse();
+    }
+
+    [TestCase, RequireGodotRuntime]
     public static async Task AutoResetCompletionSource_AwaitTwice_Throws()
     {
         await Constants.WaitForTaskReadyAsync();
