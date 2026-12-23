@@ -1,4 +1,5 @@
-﻿using System.Threading;
+﻿using System;
+using System.Threading;
 using System.Threading.Tasks;
 using GDTaskTesting;
 
@@ -104,5 +105,29 @@ public class GDTaskTest_Interop
         int result;
         using (new ScopedStopwatch()) result = await Constants.DelayWithReturn().ToAsyncLazy();
         Assertions.AssertThat(result).IsEqual(Constants.ReturnValue);
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task Task_AsGDTask_UnwrapsTheTaskException()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var task = Task.FromException(new InvalidOperationException("thrown by the task"));
+
+        await Check.ThrowsAsync<InvalidOperationException>(
+            async () => await task.AsGDTask(),
+            "awaiting the converted task should surface the exception the Task faulted with"
+        );
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task TaskT_AsGDTask_UnwrapsTheTaskException()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var task = Task.FromException<int>(new InvalidOperationException("thrown by the task"));
+
+        await Check.ThrowsAsync<InvalidOperationException>(
+            async () => await task.AsGDTask(),
+            "awaiting the converted task should surface the exception the Task faulted with"
+        );
     }
 }

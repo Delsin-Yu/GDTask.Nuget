@@ -28,7 +28,8 @@ public static partial class GDTaskExtensions
                         p.TrySetCanceled();
                         break;
                     case TaskStatus.Faulted:
-                        p.TrySetException(x.Exception);
+                        // Match await: the Task wraps its failure in an AggregateException, unwrap the first one.
+                        p.TrySetException(x.Exception.InnerException ?? x.Exception);
                         break;
                     case TaskStatus.RanToCompletion:
                         p.TrySetResult(x.Result);
@@ -60,7 +61,8 @@ public static partial class GDTaskExtensions
                         p.TrySetCanceled();
                         break;
                     case TaskStatus.Faulted:
-                        p.TrySetException(x.Exception);
+                        // Match await: the Task wraps its failure in an AggregateException, unwrap the first one.
+                        p.TrySetException(x.Exception.InnerException ?? x.Exception);
                         break;
                     case TaskStatus.RanToCompletion:
                         p.TrySetResult();
