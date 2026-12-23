@@ -79,6 +79,62 @@ public class GDTaskTest_Utils
     }
 
     [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_AttachExternalCancellation_AlreadyCanceled_ObservesTheAbandonedTask()
+    {
+        var original = new ExpectedException();
+        var source = new GDTaskCompletionSource();
+        source.TrySetException(original);
+
+        Exception observed = null!;
+        void Observe(Exception exception) => observed = exception;
+
+        GDTaskExceptionHandler.UnobservedTaskException += Observe;
+        try
+        {
+            var task = source.Task.AttachExternalCancellation(Constants.CreateCanceledToken());
+            await Check.ThrowsAsync<OperationCanceledException>(
+                async () => await task,
+                "an already cancelled token should surface as cancellation"
+            );
+        }
+        finally
+        {
+            GDTaskExceptionHandler.UnobservedTaskException -= Observe;
+        }
+
+        // Returning cancelled abandons the original task, so its exception has to be routed to the
+        // unobserved handler instead of being dropped on the floor.
+        Assertions.AssertThat(observed).IsSame(original);
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task GDTaskT_AttachExternalCancellation_AlreadyCanceled_ObservesTheAbandonedTask()
+    {
+        var original = new ExpectedException();
+        var source = new GDTaskCompletionSource<int>();
+        source.TrySetException(original);
+
+        Exception observed = null!;
+        void Observe(Exception exception) => observed = exception;
+
+        GDTaskExceptionHandler.UnobservedTaskException += Observe;
+        try
+        {
+            var task = source.Task.AttachExternalCancellation(Constants.CreateCanceledToken());
+            await Check.ThrowsAsync<OperationCanceledException>(
+                async () => await task,
+                "an already cancelled token should surface as cancellation"
+            );
+        }
+        finally
+        {
+            GDTaskExceptionHandler.UnobservedTaskException -= Observe;
+        }
+
+        Assertions.AssertThat(observed).IsSame(original);
+    }
+
+    [TestCase, RequireGodotRuntime]
     public static void Exception_IsOperationCanceledException()
     {
         Assertions.AssertThat(new OperationCanceledException().IsOperationCanceledException()).IsTrue();

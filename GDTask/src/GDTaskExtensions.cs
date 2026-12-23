@@ -131,7 +131,12 @@ public static partial class GDTaskExtensions
         {
             if (!cancellationToken.CanBeCanceled) return task;
 
-            if (cancellationToken.IsCancellationRequested) return GDTask.FromCanceled<T>(cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                // The caller gets cancellation instead of this task, so nobody would ever observe it.
+                task.Forget();
+                return GDTask.FromCanceled<T>(cancellationToken);
+            }
 
             if (task.Status.IsCompleted()) return task;
 
@@ -400,7 +405,12 @@ public static partial class GDTaskExtensions
         {
             if (!cancellationToken.CanBeCanceled) return task;
 
-            if (cancellationToken.IsCancellationRequested) return GDTask.FromCanceled(cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                // The caller gets cancellation instead of this task, so nobody would ever observe it.
+                task.Forget();
+                return GDTask.FromCanceled(cancellationToken);
+            }
 
             if (task.Status.IsCompleted()) return task;
 
