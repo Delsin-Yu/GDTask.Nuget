@@ -56,7 +56,10 @@ public readonly partial struct GDTask : IGDTask
     /// <summary>
     /// Create a <see cref="ValueTask" /> that wraps around this task.
     /// </summary>
-    public ValueTask AsValueTask() => new(source, token);
+    /// <remarks>
+    /// A task that completed synchronously holds no source, it maps to a completed <see cref="ValueTask" />.
+    /// </remarks>
+    public ValueTask AsValueTask() => source == null ? default : new(source, token);
 
     /// <summary>
     /// returns (bool IsCanceled) instead of throws OperationCanceledException.
@@ -349,7 +352,11 @@ public readonly struct GDTask<T> : IGDTask
     /// <summary>
     /// Create a <see cref="ValueTask{T}" /> that wraps around this task.
     /// </summary>
-    public ValueTask<T> AsValueTask() => new(source, token);
+    /// <remarks>
+    /// A task that completed synchronously holds its result inline and no source, it maps to a completed
+    /// <see cref="ValueTask{T}" /> carrying that result.
+    /// </remarks>
+    public ValueTask<T> AsValueTask() => source == null ? new ValueTask<T>(result) : new(source, token);
 
     /// <summary>
     /// returns (bool IsCanceled, T Result) instead of throws OperationCanceledException.

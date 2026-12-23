@@ -130,4 +130,21 @@ public class GDTaskTest_Interop
             "awaiting the converted task should surface the exception the Task faulted with"
         );
     }
+
+    [TestCase, RequireGodotRuntime]
+    public static void GDTask_AsValueTask_CompletedTask()
+    {
+        var valueTask = GDTask.CompletedTask.AsValueTask();
+
+        Assertions.AssertThat(valueTask.IsCompleted).IsTrue();
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static void GDTaskT_AsValueTask_CompletedTask()
+    {
+        var valueTask = GDTask.FromResult(Constants.ReturnValue).AsValueTask();
+
+        Assertions.AssertThat(valueTask.IsCompleted).IsTrue();
+        Assertions.AssertThat(valueTask.Result).IsEqual(Constants.ReturnValue);
+    }
 }
