@@ -2,30 +2,109 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 
-namespace GodotTask.Internal;
+namespace GodotTask;
 
-static class Channel
+/// <summary>
+/// Provides factory methods for creating <see cref="Channel{T}" /> instances.
+/// </summary>
+/// <remarks>
+/// A channel is a queue whose writer side can be driven from any thread while the reader side awaits items as
+/// <see cref="GDTask" />. The channel here is unbounded and admits a single consumer. A wait resumes on the thread
+/// that wrote the item or completed the channel, which is often a worker thread, so a consumer that touches the
+/// scene tree switches back with <see cref="GDTask.SwitchToMainThread(CancellationToken)" /> first.
+/// </remarks>
+public static class Channel
 {
+    /// <summary>
+    /// Creates an unbounded channel with a single consumer.
+    /// </summary>
+    /// <remarks>
+    /// The writer side accepts items from any thread and never blocks: <see cref="ChannelWriter{T}.TryWrite" />
+    /// always enqueues until the channel is completed. The reader side must only be driven from one place at a
+    /// time, reading from it concurrently is not supported.
+    /// </remarks>
+    /// <typeparam name="T">The type of the items carried by the channel.</typeparam>
     public static Channel<T> CreateSingleConsumerUnbounded<T>() => new SingleConsumerUnboundedChannel<T>();
 }
 
-abstract class Channel<TWrite, TRead>
+/// <summary>
+/// The pair of a <see cref="ChannelReader{TRead}" /> and a <see cref="ChannelWriter{TWrite}" /> that together form
+/// a channel.
+/// </summary>
+/// <typeparam name="TWrite">The type of the items written into the channel.</typeparam>
+/// <typeparam name="TRead">The type of the items read out of the channel.</typeparam>
+public abstract class Channel<TWrite, TRead>
 {
+    /// <summary>
+    /// Gets the reader side of the channel.
+    /// </summary>
     public ChannelReader<TRead> Reader { get; protected set; }
+
+    /// <summary>
+    /// Gets the writer side of the channel.
+    /// </summary>
     public ChannelWriter<TWrite> Writer { get; protected set; }
 
+    /// <summary>
+    /// Implicit operator for converting a channel to its <see cref="Reader" />.
+    /// </summary>
     public static implicit operator ChannelReader<TRead>(Channel<TWrite, TRead> channel) => channel.Reader;
+
+    /// <summary>
+    /// Implicit operator for converting a channel to its <see cref="Writer" />.
+    /// </summary>
     public static implicit operator ChannelWriter<TWrite>(Channel<TWrite, TRead> channel) => channel.Writer;
 }
 
-abstract class Channel<T> : Channel<T, T>;
+/// <summary>
+/// A channel whose writer and reader side share the same item type.
+/// </summary>
+/// <typeparam name="T">The type of the items carried by the channel.</typeparam>
+public abstract class Channel<T> : Channel<T, T>;
 
-abstract class ChannelReader<T>
+/// <summary>
+/// The consuming side of a <see cref="Channel{T}" />.
+/// </summary>
+/// <typeparam name="T">The type of the items carried by the channel.</typeparam>
+public abstract class ChannelReader<T>
 {
+    /// <summary>
+    /// Gets a <see cref="GDTask" /> that completes when the channel is completed and every item was read.
+    /// </summary>
+    /// <remarks>
+    /// The task faults with the error passed to <see cref="ChannelWriter{T}.TryComplete" /> when the channel was
+    /// completed with one.
+    /// </remarks>
     public abstract GDTask Completion { get; }
+
+    /// <summary>
+    /// Attempts to read an item out of the channel without waiting.
+    /// </summary>
+    /// <param name="item">The item that was read, or <see langword="default" /> when the channel is empty.</param>
+    /// <returns><see langword="true" /> when an item was available; otherwise, <see langword="false" />.</returns>
     public abstract bool TryRead(out T item);
+
+    /// <summary>
+    /// Waits until the channel has an item to read or is completed.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token with which to cancel the wait.</param>
+    /// <returns>
+    /// <see langword="true" /> when an item may be read, <see langword="false" /> when the channel is completed and
+    /// no item is left.
+    /// </returns>
+    /// <remarks>
+    /// The wait faults with the error passed to <see cref="ChannelWriter{T}.TryComplete" /> when the channel was
+    /// completed with one and drained. It resumes on the thread that wrote the item or completed the channel, it
+    /// does not switch to the main thread.
+    /// </remarks>
     public abstract GDTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Reads an item out of the channel, waiting for one when the channel is empty.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token with which to cancel the wait.</param>
+    /// <returns>The item that was read.</returns>
+    /// <exception cref="ChannelClosedException">The channel was completed and has no item left.</exception>
     public virtual GDTask<T> ReadAsync(CancellationToken cancellationToken = default)
     {
         if (TryRead(out var item)) return GDTask.FromResult(item);
@@ -42,34 +121,64 @@ abstract class ChannelReader<T>
         throw new ChannelClosedException();
     }
 
+    /// <summary>
+    /// Reads every item out of the channel as it becomes available.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token with which to cancel the enumeration.</param>
+    /// <returns>An awaitable sequence that ends when the channel is completed and drained.</returns>
     public abstract IGDTaskAsyncEnumerable<T> ReadAllAsync(CancellationToken cancellationToken = default);
 }
 
-abstract class ChannelWriter<T>
+/// <summary>
+/// The producing side of a <see cref="Channel{T}" />.
+/// </summary>
+/// <typeparam name="T">The type of the items carried by the channel.</typeparam>
+public abstract class ChannelWriter<T>
 {
+    /// <summary>
+    /// Attempts to write an item into the channel.
+    /// </summary>
+    /// <param name="item">The item to write.</param>
+    /// <returns><see langword="true" /> when the item was accepted; otherwise, <see langword="false" />.</returns>
     public abstract bool TryWrite(T item);
+
+    /// <summary>
+    /// Attempts to complete the channel, waking up any pending read.
+    /// </summary>
+    /// <param name="error">The error the reader side observes once the channel is drained, or <see langword="null" /> for a clean completion.</param>
+    /// <returns><see langword="true" /> when this call completed the channel; otherwise, <see langword="false" />.</returns>
     public abstract bool TryComplete(Exception error = null);
 
+    /// <summary>
+    /// Completes the channel, waking up any pending read.
+    /// </summary>
+    /// <param name="error">The error the reader side observes once the channel is drained, or <see langword="null" /> for a clean completion.</param>
+    /// <exception cref="ChannelClosedException">The channel was already completed.</exception>
     public void Complete(Exception error = null)
     {
         if (!TryComplete(error)) throw new ChannelClosedException();
     }
 }
 
-class ChannelClosedException : InvalidOperationException
+/// <summary>
+/// The exception that is thrown when an operation is performed on a channel that is already completed.
+/// </summary>
+public class ChannelClosedException : InvalidOperationException
 {
-    public ChannelClosedException() :
-        base("Channel is already closed.") { }
+    /// <inheritdoc />
+    public ChannelClosedException() : base("Channel is already closed.") { }
 
+    /// <inheritdoc />
     public ChannelClosedException(string message) : base(message) { }
 
-    public ChannelClosedException(Exception innerException) :
-        base("Channel is already closed", innerException) { }
+    /// <inheritdoc />
+    public ChannelClosedException(Exception innerException) : base("Channel is already closed", innerException) { }
 
+    /// <inheritdoc />
     public ChannelClosedException(string message, Exception innerException) : base(message, innerException) { }
 }
 
-class SingleConsumerUnboundedChannel<T> : Channel<T>
+sealed class SingleConsumerUnboundedChannel<T> : Channel<T>
 {
     private readonly Queue<T> _items;
     private readonly SingleConsumerUnboundedChannelReader _readerSource;
@@ -318,6 +427,12 @@ class SingleConsumerUnboundedChannel<T> : Channel<T>
             public GDTask<bool> MoveNextAsync()
             {
                 _cacheValue = false;
+
+                // A token cancelled before the wait started already ran its callback, and the wait resets the
+                // completion source it set, so the cancellation has to be re-read here.
+                if (_cancellationToken1.IsCancellationRequested) return GDTask.FromCanceled<bool>(_cancellationToken1);
+                if (_cancellationToken2.IsCancellationRequested) return GDTask.FromCanceled<bool>(_cancellationToken2);
+
                 return _parent.WaitToReadAsync(CancellationToken.None); // ok to use None, registered in ctor.
             }
 
