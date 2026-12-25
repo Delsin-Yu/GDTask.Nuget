@@ -19,6 +19,22 @@ public static class GDTaskAsyncEnumerableExtensions
     /// </summary>
     public static IAsyncEnumerable<T> AsAsyncEnumerable<T>(this IGDTaskAsyncEnumerable<T> source) => new GDTaskAsyncEnumerableToAsyncEnumerable<T>(source);
 
+    /// <summary>
+    /// Binds a <see cref="CancellationToken" /> to the <see cref="IGDTaskAsyncEnumerable{T}" /> so that an
+    /// <c>await foreach</c> over it can be cancelled.
+    /// </summary>
+    /// <param name="source">The source sequence to enumerate.</param>
+    /// <param name="cancellationToken">The cancellation token handed to <see cref="IGDTaskAsyncEnumerable{T}.GetAsyncEnumerator" />.</param>
+    /// <typeparam name="T">The type of the items produced by the sequence.</typeparam>
+    /// <returns>
+    /// A value the compiler can enumerate, created with <paramref name="cancellationToken" />.
+    /// </returns>
+    public static GDTaskCancelableAsyncEnumerable<T> WithCancellation<T>(this IGDTaskAsyncEnumerable<T> source, CancellationToken cancellationToken)
+#if NET9_0_OR_GREATER
+        where T : allows ref struct
+#endif
+        => new(source, cancellationToken);
+
     private sealed class AsyncEnumerableToGDTaskAsyncEnumerable<T>(IAsyncEnumerable<T> source) : IGDTaskAsyncEnumerable<T>
     {
         public IGDTaskAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default) => new Enumerator(source.GetAsyncEnumerator(cancellationToken));
