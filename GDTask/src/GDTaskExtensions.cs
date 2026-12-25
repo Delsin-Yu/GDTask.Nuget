@@ -78,6 +78,19 @@ public static partial class GDTaskExtensions
         return promise.Task;
     }
 
+    /// <summary>
+    /// Create a <see cref="GDTask" /> that wraps around this value task.
+    /// </summary>
+    /// <param name="task">The value task to wrap.</param>
+    public static async GDTask AsGDTask(this ValueTask task) => await task;
+
+    /// <summary>
+    /// Create a <see cref="GDTask{T}" /> that wraps around this value task.
+    /// </summary>
+    /// <param name="task">The value task to wrap.</param>
+    /// <typeparam name="T">The type of the result of the value task.</typeparam>
+    public static async GDTask<T> AsGDTask<T>(this ValueTask<T> task) => await task;
+
     extension<T>(GDTask<T> task)
     {
         /// <summary>
