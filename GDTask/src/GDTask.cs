@@ -62,6 +62,14 @@ public readonly partial struct GDTask : IGDTask
     public ValueTask AsValueTask() => source == null ? default : new(source, token);
 
     /// <summary>
+    /// Implicit operator for converting from <see cref="GDTask" /> to <see cref="ValueTask" />.
+    /// </summary>
+    /// <remarks>
+    /// Wrapping a task that still has a source moves that source into the value task without allocating.
+    /// </remarks>
+    public static implicit operator ValueTask(GDTask self) => self.AsValueTask();
+
+    /// <summary>
     /// returns (bool IsCanceled) instead of throws OperationCanceledException.
     /// </summary>
     public GDTask<bool> SuppressCancellationThrow()
@@ -348,6 +356,14 @@ public readonly struct GDTask<T> : IGDTask
     /// Implicit operator for covert from <see cref="GDTask{T}" /> to <see cref="GDTask" />.
     /// </summary>
     public static implicit operator GDTask(GDTask<T> self) => self.AsGDTask();
+
+    /// <summary>
+    /// Implicit operator for converting from <see cref="GDTask{T}" /> to <see cref="ValueTask{T}" />.
+    /// </summary>
+    /// <remarks>
+    /// Wrapping a task that still has a source moves that source into the value task without allocating.
+    /// </remarks>
+    public static implicit operator ValueTask<T>(GDTask<T> self) => self.AsValueTask();
 
     /// <summary>
     /// Create a <see cref="ValueTask{T}" /> that wraps around this task.
