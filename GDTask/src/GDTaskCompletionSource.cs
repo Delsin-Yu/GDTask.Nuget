@@ -731,28 +731,33 @@ public class GDTaskCompletionSource : IGDTaskSource, IPromise
 
         lock (lockGate!) // wait TrySignalCompletion, after status is not pending.
         {
-            if ((GDTaskStatus)Volatile.Read(ref _intStatus) != GDTaskStatus.Pending)
+            if ((GDTaskStatus)Volatile.Read(ref _intStatus) == GDTaskStatus.Pending)
             {
-                continuation(state);
+                if (_singleContinuation == null)
+                {
+                    _singleContinuation = continuation;
+                    _singleState = state;
+                }
+                else
+                {
+                    if (_secondaryContinuationList == null) _secondaryContinuationList = new();
+                    _secondaryContinuationList.Add((continuation, state));
+                }
+
                 return;
             }
-
-            if (_singleContinuation == null)
-            {
-                _singleContinuation = continuation;
-                _singleState = state;
-            }
-            else
-            {
-                if (_secondaryContinuationList == null) _secondaryContinuationList = new();
-                _secondaryContinuationList.Add((continuation, state));
-            }
         }
+
+        // The status is already terminal, so no completion can pick this continuation up; run it outside the lock.
+        continuation(state);
     }
 
     [DebuggerHidden]
     private bool TrySignalCompletion(GDTaskStatus status, CancellationToken cancellationToken = default, Exception exception = null)
     {
+        // Lock free fast path: once the status is no longer pending some other completion already won.
+        if ((GDTaskStatus)Volatile.Read(ref _intStatus) != GDTaskStatus.Pending) return false;
+
         if (_gate == null)
         {
 #if NET9_0_OR_GREATER
@@ -763,6 +768,10 @@ public class GDTaskCompletionSource : IGDTaskSource, IPromise
         }
 
         var lockGate = Volatile.Read(ref _gate);
+
+        Action<object> singleContinuation;
+        object singleState;
+        List<(Action<object>, object)> secondaryContinuationList;
 
         lock (lockGate!) // wait OnCompleted.
         {
@@ -776,21 +785,27 @@ public class GDTaskCompletionSource : IGDTaskSource, IPromise
 
             Volatile.Write(ref _intStatus, (int)status);
 
-            if (_singleContinuation != null)
-                try { _singleContinuation(_singleState); }
-                catch (Exception ex) { GDTaskExceptionHandler.PublishUnobservedTaskException(ex); }
-
-            if (_secondaryContinuationList != null)
-                foreach (var (continuation, continuationState) in _secondaryContinuationList)
-                    try { continuation(continuationState); }
-                    catch (Exception ex) { GDTaskExceptionHandler.PublishUnobservedTaskException(ex); }
-
+            // OnCompleted stops registering once the status is terminal, so the registered continuations can be
+            // taken off the lock and invoked outside of it. Holding the lock there would block every other
+            // OnCompleted and TrySet* for as long as user code inside a continuation runs.
+            singleContinuation = _singleContinuation;
+            singleState = _singleState;
+            secondaryContinuationList = _secondaryContinuationList;
             _singleContinuation = null;
             _singleState = null;
             _secondaryContinuationList = null;
-
-            return true;
         }
+
+        if (singleContinuation != null)
+            try { singleContinuation(singleState); }
+            catch (Exception ex) { GDTaskExceptionHandler.PublishUnobservedTaskException(ex); }
+
+        if (secondaryContinuationList != null)
+            foreach (var (continuation, continuationState) in secondaryContinuationList)
+                try { continuation(continuationState); }
+                catch (Exception ex) { GDTaskExceptionHandler.PublishUnobservedTaskException(ex); }
+
+        return true;
     }
 }
 
@@ -982,28 +997,33 @@ public class GDTaskCompletionSource<T> : IGDTaskSource<T>, IPromise<T>
 
         lock (lockGate!) // wait TrySignalCompletion, after status is not pending.
         {
-            if ((GDTaskStatus)Volatile.Read(ref _intStatus) != GDTaskStatus.Pending)
+            if ((GDTaskStatus)Volatile.Read(ref _intStatus) == GDTaskStatus.Pending)
             {
-                continuation(state);
+                if (_singleContinuation == null)
+                {
+                    _singleContinuation = continuation;
+                    _singleState = state;
+                }
+                else
+                {
+                    if (_secondaryContinuationList == null) _secondaryContinuationList = new();
+                    _secondaryContinuationList.Add((continuation, state));
+                }
+
                 return;
             }
-
-            if (_singleContinuation == null)
-            {
-                _singleContinuation = continuation;
-                _singleState = state;
-            }
-            else
-            {
-                if (_secondaryContinuationList == null) _secondaryContinuationList = new();
-                _secondaryContinuationList.Add((continuation, state));
-            }
         }
+
+        // The status is already terminal, so no completion can pick this continuation up; run it outside the lock.
+        continuation(state);
     }
 
     [DebuggerHidden]
     private bool TrySignalCompletion(GDTaskStatus status, T result = default, CancellationToken cancellationToken = default, Exception exception = null)
     {
+        // Lock free fast path: once the status is no longer pending some other completion already won.
+        if ((GDTaskStatus)Volatile.Read(ref _intStatus) != GDTaskStatus.Pending) return false;
+
         if (_gate == null)
         {
 #if NET9_0_OR_GREATER
@@ -1014,6 +1034,10 @@ public class GDTaskCompletionSource<T> : IGDTaskSource<T>, IPromise<T>
         }
 
         var lockGate = Volatile.Read(ref _gate);
+
+        Action<object> singleContinuation;
+        object singleState;
+        List<(Action<object>, object)> secondaryContinuationList;
 
         lock (lockGate!) // wait OnCompleted.
         {
@@ -1028,20 +1052,26 @@ public class GDTaskCompletionSource<T> : IGDTaskSource<T>, IPromise<T>
 
             Volatile.Write(ref _intStatus, (int)status);
 
-            if (_singleContinuation != null)
-                try { _singleContinuation(_singleState); }
-                catch (Exception ex) { GDTaskExceptionHandler.PublishUnobservedTaskException(ex); }
-
-            if (_secondaryContinuationList != null)
-                foreach (var (continuation, continuationState) in _secondaryContinuationList)
-                    try { continuation(continuationState); }
-                    catch (Exception ex) { GDTaskExceptionHandler.PublishUnobservedTaskException(ex); }
-
+            // OnCompleted stops registering once the status is terminal, so the registered continuations can be
+            // taken off the lock and invoked outside of it. Holding the lock there would block every other
+            // OnCompleted and TrySet* for as long as user code inside a continuation runs.
+            singleContinuation = _singleContinuation;
+            singleState = _singleState;
+            secondaryContinuationList = _secondaryContinuationList;
             _singleContinuation = null;
             _singleState = null;
             _secondaryContinuationList = null;
-
-            return true;
         }
+
+        if (singleContinuation != null)
+            try { singleContinuation(singleState); }
+            catch (Exception ex) { GDTaskExceptionHandler.PublishUnobservedTaskException(ex); }
+
+        if (secondaryContinuationList != null)
+            foreach (var (continuation, continuationState) in secondaryContinuationList)
+                try { continuation(continuationState); }
+                catch (Exception ex) { GDTaskExceptionHandler.PublishUnobservedTaskException(ex); }
+
+        return true;
     }
 }
