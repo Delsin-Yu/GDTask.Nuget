@@ -582,12 +582,14 @@ public class GDTaskTest_WhenAll_WhenAny_WhenEach
         await Constants.WaitForTaskReadyAsync();
         int counter = 0;
         ulong frameCount = Engine.GetProcessFrames();
-        await foreach (GDTask task in GDTask.WhenEach((IEnumerable<GDTask>)new[] {
+        await foreach (WhenEachResult<AsyncUnit> result in GDTask.WhenEach((IEnumerable<GDTask>)new[] {
             GDTask.DelayFrame(5),
             GDTask.DelayFrame(15),
             GDTask.DelayFrame(10),
         }))
         {
+            Assertions.AssertThat(result.IsCompletedSuccessfully).IsTrue();
+            Assertions.AssertThat(result.GetResult()).IsEqual(AsyncUnit.Default);
             counter++;
         }
         Assertions.AssertThat(counter).IsEqual(3);
@@ -601,14 +603,15 @@ public class GDTaskTest_WhenAll_WhenAny_WhenEach
         int counter = 0;
         ulong frameCount = Engine.GetProcessFrames();
         List<int> results = [];
-        await foreach (GDTask<int> task in GDTask.WhenEach((IEnumerable<GDTask<int>>)new[] {
+        await foreach (WhenEachResult<int> result in GDTask.WhenEach((IEnumerable<GDTask<int>>)new[] {
             GDTask.DelayFrame(5).ContinueWith(() => 1),
             GDTask.DelayFrame(15).ContinueWith(() => 3),
             GDTask.DelayFrame(10).ContinueWith(() => 2),
         }))
         {
+            Assertions.AssertThat(result.IsCompletedSuccessfully).IsTrue();
             counter++;
-            results.Add(task.GetAwaiter().GetResult());
+            results.Add(result.GetResult());
         }
         Assertions.AssertThat(counter).IsEqual(3);
         Assertions.AssertThat(frameCount).IsEqual(Engine.GetProcessFrames() - 15);
@@ -664,10 +667,10 @@ public class GDTaskTest_WhenAll_WhenAny_WhenEach
                 var firstRead = enumerator.Current;
                 var secondRead = enumerator.Current;
 
-                Assertions.AssertThat(secondRead.GetAwaiter().GetResult())
-                    .IsEqual(firstRead.GetAwaiter().GetResult());
+                Assertions.AssertThat(secondRead.GetResult())
+                    .IsEqual(firstRead.GetResult());
 
-                results.Add(secondRead.GetAwaiter().GetResult());
+                results.Add(secondRead.GetResult());
             }
         }
         finally
@@ -700,8 +703,9 @@ public class GDTaskTest_WhenAll_WhenAny_WhenEach
                 var firstRead = enumerator.Current;
                 var secondRead = enumerator.Current;
 
-                await firstRead;
-                await secondRead;
+                Assertions.AssertThat(firstRead.IsCompletedSuccessfully).IsTrue();
+                Assertions.AssertThat(secondRead.IsCompletedSuccessfully).IsTrue();
+                Assertions.AssertThat(secondRead.GetResult()).IsEqual(firstRead.GetResult());
                 count++;
             }
         }
@@ -763,5 +767,161 @@ public class GDTaskTest_WhenAll_WhenAny_WhenEach
         await Constants.WaitForTaskReadyAsync();
         var enumerator = GDTask.WhenEach((IEnumerable<GDTask<int>>)Array.Empty<GDTask<int>>()).GetAsyncEnumerator();
         await enumerator.DisposeAsync();
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_WhenEachT_FaultedTask_DoesNotInterruptAndExposesTheException()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var exception = new ExpectedException();
+        var results = new List<WhenEachResult<int>>();
+
+        await foreach (var result in GDTask.WhenEach(
+            GDTask.FromException<int>(exception),
+            GDTask.DelayFrame(5).ContinueWith(() => 7),
+            GDTask.FromResult(3)))
+        {
+            results.Add(result);
+        }
+
+        Assertions.AssertThat(results.Count).IsEqual(3);
+
+        var faulted = results.Single(result => result.IsFaulted);
+        Assertions.AssertThat(faulted.IsCompletedSuccessfully).IsFalse();
+        Assertions.AssertThat(faulted.Exception).IsSame(exception);
+        Assertions.AssertThat(faulted.Result).IsEqual(default(int));
+        Check.Throws<ExpectedException>(() => faulted.TryThrow(), "TryThrow should rethrow the captured exception");
+        Check.Throws<ExpectedException>(() => faulted.GetResult(), "GetResult should rethrow the captured exception");
+
+        var successes = results.Where(result => result.IsCompletedSuccessfully).Select(result => result.GetResult()).ToArray();
+        Assertions.AssertThat(successes).ContainsExactly(new[] { 7, 3 });
+        Assertions.AssertThat(results[results.Count - 1].GetResult()).IsEqual(7);
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_WhenEachT_CanceledTask_IsExposedAsOperationCanceledException()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        using var cancellationTokenSource = new CancellationTokenSource();
+        cancellationTokenSource.Cancel();
+        var results = new List<WhenEachResult<int>>();
+
+        await foreach (var result in GDTask.WhenEach(
+            GDTask.FromCanceled<int>(cancellationTokenSource.Token),
+            GDTask.FromResult(5)))
+        {
+            results.Add(result);
+        }
+
+        Assertions.AssertThat(results.Count).IsEqual(2);
+
+        var canceled = results.Single(result => result.IsFaulted);
+        Assertions.AssertThat(canceled.IsCompletedSuccessfully).IsFalse();
+        var exception = canceled.Exception as OperationCanceledException;
+        Check.NotNull(exception, "a canceled task should surface an OperationCanceledException");
+        Assertions.AssertThat(exception!.CancellationToken).IsEqual(cancellationTokenSource.Token);
+        Check.Throws<OperationCanceledException>(() => canceled.TryThrow(), "TryThrow should rethrow the cancellation");
+        Check.Throws<OperationCanceledException>(() => canceled.GetResult(), "GetResult should rethrow the cancellation");
+
+        var success = results.Single(result => result.IsCompletedSuccessfully);
+        Assertions.AssertThat(success.GetResult()).IsEqual(5);
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_WhenEachT_CanceledWhilePending_IsExposedAsOperationCanceledException()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        using var cancellationTokenSource = new CancellationTokenSource();
+        var results = new List<WhenEachResult<int>>();
+
+        await foreach (var result in GDTask.WhenEach(
+            GDTask.DelayFrame(10, cancellationToken: cancellationTokenSource.Token).ContinueWith(() => 1),
+            GDTask.DelayFrame(2).ContinueWith(cancellationTokenSource.Cancel).ContinueWith(() => 0)))
+        {
+            results.Add(result);
+        }
+
+        Assertions.AssertThat(results.Count).IsEqual(2);
+        var canceled = results.Single(result => result.IsFaulted);
+        Check.NotNull(canceled.Exception as OperationCanceledException, "a task canceled while pending should surface an OperationCanceledException");
+        Assertions.AssertThat(results.Single(result => result.IsCompletedSuccessfully).GetResult()).IsEqual(0);
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_WhenEach_NonGeneric_FaultedTask_DoesNotInterruptAndExposesTheException()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var exception = new ExpectedException();
+        var results = new List<WhenEachResult<AsyncUnit>>();
+
+        await foreach (var result in GDTask.WhenEach(
+            GDTask.FromException(exception),
+            GDTask.DelayFrame(5),
+            GDTask.CompletedTask))
+        {
+            results.Add(result);
+        }
+
+        Assertions.AssertThat(results.Count).IsEqual(3);
+
+        var faulted = results.Single(result => result.IsFaulted);
+        Assertions.AssertThat(faulted.Exception).IsSame(exception);
+        Check.Throws<ExpectedException>(() => faulted.TryThrow(), "TryThrow should rethrow the captured exception");
+        Check.Throws<ExpectedException>(() => faulted.GetResult(), "GetResult should rethrow the captured exception");
+
+        var successes = results.Where(result => result.IsCompletedSuccessfully).ToArray();
+        Assertions.AssertThat(successes.Length).IsEqual(2);
+        Assertions.AssertThat(successes[0].GetResult()).IsEqual(AsyncUnit.Default);
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task GDTask_WhenEach_NonGeneric_Enumerable_ExposesResults()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var results = new List<WhenEachResult<AsyncUnit>>();
+
+        await foreach (var result in GDTask.WhenEach((IEnumerable<GDTask>)new[] {
+            GDTask.DelayFrame(5),
+            GDTask.FromException(new ExpectedException()),
+        }))
+        {
+            results.Add(result);
+        }
+
+        Assertions.AssertThat(results.Count).IsEqual(2);
+        Assertions.AssertThat(results.Count(result => result.IsFaulted)).IsEqual(1);
+        Assertions.AssertThat(results.Single(result => result.IsCompletedSuccessfully).GetResult()).IsEqual(AsyncUnit.Default);
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task WhenEachResult_FromResult_ExposesTheResultAndDoesNotThrow()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var result = new WhenEachResult<int>(42);
+
+        Assertions.AssertThat(result.Result).IsEqual(42);
+        Assertions.AssertThat(result.Exception).IsNull();
+        Assertions.AssertThat(result.IsCompletedSuccessfully).IsTrue();
+        Assertions.AssertThat(result.IsFaulted).IsFalse();
+        result.TryThrow();
+        Assertions.AssertThat(result.GetResult()).IsEqual(42);
+        Assertions.AssertThat(result.ToString()).IsEqual("42");
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static async Task WhenEachResult_FromException_ExposesTheExceptionAndThrowsIt()
+    {
+        await Constants.WaitForTaskReadyAsync();
+        var exception = new ExpectedException();
+        var result = new WhenEachResult<int>(exception);
+
+        Assertions.AssertThat(result.Result).IsEqual(default(int));
+        Assertions.AssertThat(result.Exception).IsSame(exception);
+        Assertions.AssertThat(result.IsCompletedSuccessfully).IsFalse();
+        Assertions.AssertThat(result.IsFaulted).IsTrue();
+        Check.Throws<ExpectedException>(() => result.TryThrow(), "TryThrow should rethrow the captured exception");
+        Check.Throws<ExpectedException>(() => result.GetResult(), "GetResult should rethrow the captured exception");
+        Assertions.AssertThat(result.ToString()).IsEqual($"Exception{{{exception.Message}}}");
+        Check.Throws<ArgumentNullException>(() => new WhenEachResult<int>((Exception)null!), "the exception constructor should reject null");
     }
 }

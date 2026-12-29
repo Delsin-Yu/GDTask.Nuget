@@ -1,3 +1,9 @@
+## 4.0.0
+- Breaking: `GDTask.WhenEach` now yields a `WhenEachResult<T>` instead of the completed task, aligned with UniTask 2.5. The return types changed from `IGDTaskAsyncEnumerable<GDTask<T>>` / `IGDTaskAsyncEnumerable<GDTask>` to `IGDTaskAsyncEnumerable<WhenEachResult<T>>` and `IGDTaskAsyncEnumerable<WhenEachResult<AsyncUnit>>`.
+  - Migration: replace `await foreach (var task in GDTask.WhenEach(...)) await task;` with `await foreach (var result in GDTask.WhenEach(...)) result.GetResult();`.
+- Added `WhenEachResult<T>` with `Result`, `Exception`, `IsCompletedSuccessfully`, `IsFaulted`, `TryThrow()`, `GetResult()`, and constructors from a result or an exception.
+- A task that faults or is canceled no longer interrupts the `WhenEach` iteration or throws from it; its exception is exposed through `WhenEachResult<T>.Exception` (`IsFaulted` is `true`), and cancellation surfaces as an `OperationCanceledException`.
+
 ## 3.3.0
 - Added `net11.0` as a native target framework alongside net6.0 through net10.0; the package now ships a `lib/net11.0` asset.
 - Fixed native AOT builds hanging on the first `await` of a player loop API: the player loop script classes now declare their reflection needs, so trimming keeps the members the engine dispatches to, and no `<TrimmerRootAssembly>` entry for `GDTask` is required (fixes [#60](https://github.com/Delsin-Yu/GDTask.Nuget/issues/60)).
