@@ -10,6 +10,8 @@ public class GDTaskTest_CompletionSource
 {
     private const int ConcurrentCompletionIterations = 200;
     private const int ConcurrentCompletionWriters = 12;
+    private const int AllocationIterations = 1000;
+    private const int AllocationWarmupIterations = 64;
 
     [TestCase, RequireGodotRuntime]
     public static void CompletionSource_Constructor()
@@ -64,6 +66,32 @@ public class GDTaskTest_CompletionSource
         }
 
         throw new TestFailedException("OperationCanceledException not thrown");
+    }
+
+    /// <summary>
+    /// Losing completion attempts on an already completed source must not allocate: the payload travels as a
+    /// value parameter, so a TrySet* that cannot win never materializes a closure.
+    /// </summary>
+    [TestCase, RequireGodotRuntime]
+    public static void CompletionSource_RepeatedTrySet_OnCompletedSource_DoesNotAllocate()
+    {
+        var source = new GDTaskCompletionSource();
+        Assertions.AssertThat(source.TrySetResult()).IsTrue();
+        source.GetResult(0); // consume the task so the source stops being tracked
+
+        var exception = new ExpectedException();
+
+        // Warm up: the first calls pay for JIT compilation and static initialization, which must stay outside the window.
+        Assertions.AssertThat(RepeatLosingCompletions(source, exception, AllocationWarmupIterations))
+            .IsEqual(AllocationWarmupIterations * 3);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var losingAttempts = RepeatLosingCompletions(source, exception, AllocationIterations);
+        var after = GC.GetAllocatedBytesForCurrentThread();
+
+        Assertions.AssertThat(losingAttempts).IsEqual(AllocationIterations * 3);
+        Assertions.AssertThat(after - before).IsEqual(0L);
+        Assertions.AssertThat(source.Task.Status == GDTaskStatus.Succeeded).IsTrue();
     }
 
     [TestCase, RequireGodotRuntime]
@@ -131,6 +159,32 @@ public class GDTaskTest_CompletionSource
         }
 
         throw new TestFailedException("OperationCanceledException not thrown");
+    }
+
+    /// <summary>
+    /// The generic payload (result, cancellation token, exception) travels as a value parameter too, so losing
+    /// completion attempts on a completed source must not allocate.
+    /// </summary>
+    [TestCase, RequireGodotRuntime]
+    public static void CompletionSourceT_RepeatedTrySet_OnCompletedSource_DoesNotAllocate()
+    {
+        var source = new GDTaskCompletionSource<int>();
+        Assertions.AssertThat(source.TrySetResult(Constants.ReturnValue)).IsTrue();
+        Assertions.AssertThat(source.GetResult(0)).IsEqual(Constants.ReturnValue); // consume the task so the source stops being tracked
+
+        var exception = new ExpectedException();
+
+        Assertions.AssertThat(RepeatLosingCompletions(source, exception, AllocationWarmupIterations))
+            .IsEqual(AllocationWarmupIterations * 3);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var losingAttempts = RepeatLosingCompletions(source, exception, AllocationIterations);
+        var after = GC.GetAllocatedBytesForCurrentThread();
+
+        Assertions.AssertThat(losingAttempts).IsEqual(AllocationIterations * 3);
+        Assertions.AssertThat(after - before).IsEqual(0L);
+        Assertions.AssertThat(source.Task.Status == GDTaskStatus.Succeeded).IsTrue();
+        Assertions.AssertThat(source.GetResult(0)).IsEqual(Constants.ReturnValue);
     }
 
     [TestCase, RequireGodotRuntime]
@@ -381,6 +435,34 @@ public class GDTaskTest_CompletionSource
                 DisposeCancellationTokenSources(tokenSources);
             }
         }
+    }
+
+    private static int RepeatLosingCompletions(GDTaskCompletionSource source, Exception exception, int iterations)
+    {
+        var losingAttempts = 0;
+
+        for (var index = 0; index < iterations; index++)
+        {
+            if (!source.TrySetResult()) losingAttempts++;
+            if (!source.TrySetCanceled()) losingAttempts++;
+            if (!source.TrySetException(exception)) losingAttempts++;
+        }
+
+        return losingAttempts;
+    }
+
+    private static int RepeatLosingCompletions(GDTaskCompletionSource<int> source, Exception exception, int iterations)
+    {
+        var losingAttempts = 0;
+
+        for (var index = 0; index < iterations; index++)
+        {
+            if (!source.TrySetResult(index)) losingAttempts++;
+            if (!source.TrySetCanceled()) losingAttempts++;
+            if (!source.TrySetException(exception)) losingAttempts++;
+        }
+
+        return losingAttempts;
     }
 
     private static int RunConcurrentCompletion(Func<int, bool> tryComplete)
