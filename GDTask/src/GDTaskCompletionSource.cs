@@ -53,8 +53,25 @@ class ExceptionHolder(ExceptionDispatchInfo exception)
     }
 }
 
+/// <summary>
+/// The pooled, allocation free producer side of a <see cref="GDTask{T}" />: a struct that stores the result, the
+/// error and the single continuation of one operation and can be reset to run the next one.
+/// </summary>
+/// <typeparam name="TResult">The type of the result of the operation.</typeparam>
+/// <remarks>
+/// <para>
+/// This is the value type every pooled task source in GDTask embeds instead of deriving from a class, which is how
+/// the library keeps its async operations allocation free. <see cref="Reset" /> bumps <see cref="Version" />, so a
+/// <see cref="GDTask{T}" /> created before the reset can no longer be awaited and cannot observe the next result.
+/// </para>
+/// <para>
+/// The type is public because it appears in the protected surface of <see cref="MoveNextSource" />, the base class of
+/// custom async enumerators. It is not intended to be used directly: prefer <see cref="GDTaskCompletionSource{T}" />
+/// or <see cref="AutoResetGDTaskCompletionSource{T}" />.
+/// </para>
+/// </remarks>
 [StructLayout(LayoutKind.Auto)]
-struct GDTaskCompletionSourceCore<TResult>
+public struct GDTaskCompletionSourceCore<TResult>
 {
     // Struct Size: TResult + (8 + 2 + 1 + 1 + 8 + 8)
 
@@ -69,6 +86,13 @@ struct GDTaskCompletionSourceCore<TResult>
     private Action<object> _continuation;
     private object _continuationState;
 
+    /// <summary>
+    /// Resets the operation so the same instance can drive the next one, reporting an unobserved error of the
+    /// operation that just finished first.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Version" /> is incremented, which invalidates every <see cref="GDTask{T}" /> handed out before.
+    /// </remarks>
     [DebuggerHidden]
     public void Reset()
     {
@@ -146,6 +170,8 @@ struct GDTaskCompletionSourceCore<TResult>
         return false;
     }
 
+    /// <summary>Completes with a cancellation.</summary>
+    /// <param name="cancellationToken">The token the operation was canceled with.</param>
     [DebuggerHidden]
     public bool TrySetCanceled(CancellationToken cancellationToken = default)
     {
