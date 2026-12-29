@@ -10,6 +10,7 @@ public class GDTaskTest_CompletionSource
 {
     private const int ConcurrentCompletionIterations = 200;
     private const int ConcurrentCompletionWriters = 12;
+    private const int LockProbeTimeoutMilliseconds = 5000;
     private const int AllocationIterations = 1000;
     private const int AllocationWarmupIterations = 64;
 
@@ -465,6 +466,132 @@ public class GDTaskTest_CompletionSource
         return losingAttempts;
     }
 
+    [TestCase, RequireGodotRuntime]
+    public static void CompletionSource_ContinuationRunsOutsideLock_OnCompletedDoesNotBlock()
+    {
+        var source = new GDTaskCompletionSource();
+
+        AssertCompletionDoesNotHoldLockWhileInvokingContinuations(
+            continuation => source.Task.GetAwaiter().OnCompleted(continuation),
+            () => source.TrySetResult(),
+            () => source.Task.GetAwaiter().OnCompleted(static () => { })
+        );
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static void CompletionSource_ContinuationRunsOutsideLock_TrySetResultDoesNotBlock()
+    {
+        var source = new GDTaskCompletionSource();
+        var probeCompleted = true;
+
+        AssertCompletionDoesNotHoldLockWhileInvokingContinuations(
+            continuation => source.Task.GetAwaiter().OnCompleted(continuation),
+            () => source.TrySetResult(),
+            () => probeCompleted = source.TrySetResult()
+        );
+
+        Assertions.AssertThat(source.Task.Status == GDTaskStatus.Succeeded).IsTrue();
+        Assertions.AssertThat(probeCompleted).IsFalse();
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static void CompletionSourceT_ContinuationRunsOutsideLock_OnCompletedDoesNotBlock()
+    {
+        var source = new GDTaskCompletionSource<int>();
+
+        AssertCompletionDoesNotHoldLockWhileInvokingContinuations(
+            continuation => source.Task.GetAwaiter().OnCompleted(continuation),
+            () => source.TrySetResult(Constants.ReturnValue),
+            () => source.Task.GetAwaiter().OnCompleted(static () => { })
+        );
+    }
+
+    [TestCase, RequireGodotRuntime]
+    public static void CompletionSourceT_ContinuationRunsOutsideLock_TrySetResultDoesNotBlock()
+    {
+        var source = new GDTaskCompletionSource<int>();
+        var probeCompleted = true;
+
+        AssertCompletionDoesNotHoldLockWhileInvokingContinuations(
+            continuation => source.Task.GetAwaiter().OnCompleted(continuation),
+            () => source.TrySetResult(Constants.ReturnValue),
+            () => probeCompleted = source.TrySetResult(Constants.ReturnValue)
+        );
+
+        Assertions.AssertThat(source.Task.Status == GDTaskStatus.Succeeded).IsTrue();
+        Assertions.AssertThat(source.GetResult(0)).IsEqual(Constants.ReturnValue);
+        Assertions.AssertThat(probeCompleted).IsFalse();
+    }
+
+    /// <summary>
+    /// Completes the source on a background thread while a continuation registered through
+    /// <paramref name="registerContinuation" /> blocks inside the completion, then checks that
+    /// <paramref name="probe" /> - which needs the same lock as the completion - returns while that continuation
+    /// is still blocked. A completion that invokes its continuations while holding the lock keeps the probe
+    /// blocked until the continuation is released, which is what this helper reports as a failure.
+    /// </summary>
+    private static void AssertCompletionDoesNotHoldLockWhileInvokingContinuations(
+        Action<Action> registerContinuation,
+        Action complete,
+        Action probe)
+    {
+        using var continuationEntered = new ManualResetEventSlim(false);
+        using var releaseContinuation = new ManualResetEventSlim(false);
+        using var probeStarted = new ManualResetEventSlim(false);
+        using var probeReturned = new ManualResetEventSlim(false);
+
+        var producer = new Thread(() =>
+        {
+            registerContinuation(() =>
+            {
+                continuationEntered.Set();
+                releaseContinuation.Wait();
+            });
+            complete();
+        })
+        {
+            IsBackground = true,
+            Name = "GDTaskCompletionSourceProducer",
+        };
+
+        var probeThread = new Thread(() =>
+        {
+            probeStarted.Set();
+            probe();
+            probeReturned.Set();
+        })
+        {
+            IsBackground = true,
+            Name = "GDTaskCompletionSourceLockProbe",
+        };
+
+        var probeThreadStarted = false;
+        var probeReturnedWhileContinuationBlocked = false;
+
+        producer.Start();
+
+        try
+        {
+            Assertions.AssertThat(continuationEntered.Wait(LockProbeTimeoutMilliseconds)).IsTrue();
+
+            probeThread.Start();
+            probeThreadStarted = true;
+
+            Assertions.AssertThat(probeStarted.Wait(LockProbeTimeoutMilliseconds)).IsTrue();
+
+            probeReturnedWhileContinuationBlocked = probeReturned.Wait(LockProbeTimeoutMilliseconds);
+        }
+        finally
+        {
+            // Always let the blocked continuation finish so no thread outlives the case.
+            releaseContinuation.Set();
+            producer.Join(LockProbeTimeoutMilliseconds);
+            if (probeThreadStarted) probeThread.Join(LockProbeTimeoutMilliseconds);
+        }
+
+        Assertions.AssertThat(probeReturnedWhileContinuationBlocked).IsTrue();
+    }
+
     private static int RunConcurrentCompletion(Func<int, bool> tryComplete)
     {
         var barrier = new Barrier(ConcurrentCompletionWriters + 1);
@@ -523,4 +650,4 @@ public class GDTaskTest_CompletionSource
     {
         public int Id { get; } = id;
     }
-}
+}
