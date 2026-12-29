@@ -633,7 +633,7 @@ public class GDTaskCompletionSource : IGDTaskSource, IPromise
     /// </summary>
     /// <returns>True if the operation was successful; otherwise, false.</returns>
     [DebuggerHidden]
-    public bool TrySetResult() => TrySignalCompletion(GDTaskStatus.Succeeded, static () => { });
+    public bool TrySetResult() => TrySignalCompletion(GDTaskStatus.Succeeded);
 
     /// <summary>
     /// Attempts to transition the underlying <see cref="GDTask" /> into the <see cref="GDTaskStatus.Canceled" /> state.
@@ -642,7 +642,7 @@ public class GDTaskCompletionSource : IGDTaskSource, IPromise
     [DebuggerHidden]
     public bool TrySetCanceled(CancellationToken cancellationToken = default)
     {
-        return TrySignalCompletion(GDTaskStatus.Canceled, () => _cancellationToken = cancellationToken);
+        return TrySignalCompletion(GDTaskStatus.Canceled, cancellationToken: cancellationToken);
     }
 
     /// <summary>
@@ -655,7 +655,7 @@ public class GDTaskCompletionSource : IGDTaskSource, IPromise
     {
         if (exception is OperationCanceledException oce) return TrySetCanceled(oce.CancellationToken);
 
-        return TrySignalCompletion(GDTaskStatus.Faulted, () => _exception = new(ExceptionDispatchInfo.Capture(exception)));
+        return TrySignalCompletion(GDTaskStatus.Faulted, exception: exception);
     }
 
     /// <summary>
@@ -751,7 +751,7 @@ public class GDTaskCompletionSource : IGDTaskSource, IPromise
     }
 
     [DebuggerHidden]
-    private bool TrySignalCompletion(GDTaskStatus status, Action storePayload)
+    private bool TrySignalCompletion(GDTaskStatus status, CancellationToken cancellationToken = default, Exception exception = null)
     {
         if (_gate == null)
         {
@@ -771,7 +771,9 @@ public class GDTaskCompletionSource : IGDTaskSource, IPromise
                 return false;
             }
 
-            storePayload();
+            if (status == GDTaskStatus.Faulted) _exception = new(ExceptionDispatchInfo.Capture(exception));
+            else if (status == GDTaskStatus.Canceled) _cancellationToken = cancellationToken;
+
             Volatile.Write(ref _intStatus, (int)status);
 
             if (_singleContinuation != null)
@@ -871,7 +873,7 @@ public class GDTaskCompletionSource<T> : IGDTaskSource<T>, IPromise<T>
     [DebuggerHidden]
     public bool TrySetResult(T result)
     {
-        return TrySignalCompletion(GDTaskStatus.Succeeded, () => _result = result);
+        return TrySignalCompletion(GDTaskStatus.Succeeded, result);
     }
 
     /// <summary>
@@ -882,7 +884,7 @@ public class GDTaskCompletionSource<T> : IGDTaskSource<T>, IPromise<T>
     [DebuggerHidden]
     public bool TrySetCanceled(CancellationToken cancellationToken = default)
     {
-        return TrySignalCompletion(GDTaskStatus.Canceled, () => _cancellationToken = cancellationToken);
+        return TrySignalCompletion(GDTaskStatus.Canceled, cancellationToken: cancellationToken);
     }
 
     /// <summary>
@@ -895,7 +897,7 @@ public class GDTaskCompletionSource<T> : IGDTaskSource<T>, IPromise<T>
     {
         if (exception is OperationCanceledException oce) return TrySetCanceled(oce.CancellationToken);
 
-        return TrySignalCompletion(GDTaskStatus.Faulted, () => _exception = new(ExceptionDispatchInfo.Capture(exception)));
+        return TrySignalCompletion(GDTaskStatus.Faulted, exception: exception);
     }
 
     /// <summary>
@@ -1000,7 +1002,7 @@ public class GDTaskCompletionSource<T> : IGDTaskSource<T>, IPromise<T>
     }
 
     [DebuggerHidden]
-    private bool TrySignalCompletion(GDTaskStatus status, Action storePayload)
+    private bool TrySignalCompletion(GDTaskStatus status, T result = default, CancellationToken cancellationToken = default, Exception exception = null)
     {
         if (_gate == null)
         {
@@ -1020,7 +1022,10 @@ public class GDTaskCompletionSource<T> : IGDTaskSource<T>, IPromise<T>
                 return false;
             }
 
-            storePayload();
+            if (status == GDTaskStatus.Faulted) _exception = new(ExceptionDispatchInfo.Capture(exception));
+            else if (status == GDTaskStatus.Canceled) _cancellationToken = cancellationToken;
+            else _result = result;
+
             Volatile.Write(ref _intStatus, (int)status);
 
             if (_singleContinuation != null)
