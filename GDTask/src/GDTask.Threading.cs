@@ -291,8 +291,6 @@ public readonly struct SwitchToThreadPoolAwaitable
     /// </summary>
     public readonly struct Awaiter : ICriticalNotifyCompletion
     {
-        private static readonly WaitCallback SwitchToCallback = Callback;
-
         /// <summary>
         /// Initializes the <see cref="Awaiter" />.
         /// </summary>
@@ -312,19 +310,75 @@ public readonly struct SwitchToThreadPoolAwaitable
         /// Schedules the continuation onto the <see cref="SwitchToThreadPoolAwaitable" /> associated with this
         /// <see cref="Awaiter" />.
         /// </summary>
-        public void OnCompleted(Action continuation) => ThreadPool.QueueUserWorkItem(SwitchToCallback, continuation);
+        public void OnCompleted(Action continuation) => ThreadPool.UnsafeQueueUserWorkItem(ThreadPoolWorkItem.Create(continuation, ExecutionContext.Capture()), preferLocal: false);
 
         /// <summary>
         /// Schedules the continuation onto the <see cref="SwitchToThreadPoolAwaitable" /> associated with this
         /// <see cref="Awaiter" />.
         /// </summary>
-        public void UnsafeOnCompleted(Action continuation) => ThreadPool.UnsafeQueueUserWorkItem(SwitchToCallback, continuation);
+        public void UnsafeOnCompleted(Action continuation) => ThreadPool.UnsafeQueueUserWorkItem(ThreadPoolWorkItem.Create(continuation, null), preferLocal: false);
+    }
 
-        private static void Callback(object state)
+    /// <summary>
+    /// A pooled <see cref="IThreadPoolWorkItem" /> that runs exactly one continuation on the <see cref="ThreadPool" />.
+    /// <para>
+    /// Queuing a delegate for every switch allocates a thread pool work item each time, and for
+    /// <see cref="GDTask.SwitchToThreadPool" /> the delegate itself is a cached static, so the work item is the only
+    /// per-switch allocation. Reusing a pooled <see cref="IThreadPoolWorkItem" /> removes it.
+    /// </para>
+    /// </summary>
+    private sealed class ThreadPoolWorkItem : IThreadPoolWorkItem, ITaskPoolNode<ThreadPoolWorkItem>
+    {
+        private static TaskPool<ThreadPoolWorkItem> Pool;
+        private static readonly ContextCallback RunContinuation = RunContinuationCore;
+
+        private ThreadPoolWorkItem _nextNode;
+        private Action _continuation;
+        private ExecutionContext _executionContext;
+
+        private ThreadPoolWorkItem() { }
+
+        public ref ThreadPoolWorkItem NextNode => ref _nextNode;
+
+        /// <summary>
+        /// Creates or pops a work item for the given continuation.
+        /// <para>
+        /// <see cref="IThreadPoolWorkItem" /> is only accepted by <see cref="ThreadPool.UnsafeQueueUserWorkItem(IThreadPoolWorkItem, bool)" />,
+        /// which never flows <see cref="ExecutionContext" />. The flowing and the non-flowing registrations are therefore
+        /// told apart by the captured context: the flowing one captures it up front and the item restores it around the
+        /// continuation, the non-flowing one passes null and runs the continuation bare.
+        /// </para>
+        /// </summary>
+        /// <param name="continuation">The continuation to run on the thread pool.</param>
+        /// <param name="executionContext">The context to flow, or null to not flow one.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ThreadPoolWorkItem Create(Action continuation, ExecutionContext executionContext)
         {
-            var continuation = (Action)state;
-            continuation();
+            if (!Pool.TryPop(out var result)) result = new();
+            result._continuation = continuation;
+            result._executionContext = executionContext;
+            return result;
         }
+
+        public void Execute()
+        {
+            var continuation = _continuation;
+            var executionContext = _executionContext;
+            // Detached before the continuation runs so the pooled item never keeps the state machine, or the captured
+            // context, alive, and so a reused item can never replay a previous continuation.
+            _continuation = null;
+            _executionContext = null;
+            if (continuation is null) return;
+
+            // Returned to the pool before invoking: the item owns nothing anymore, so a concurrent switch can
+            // reuse it while this continuation runs.
+            Pool.TryPush(this);
+
+            if (executionContext is null) continuation();
+            else ExecutionContext.Run(executionContext, RunContinuation, continuation);
+        }
+
+        private static void RunContinuationCore(object state) => ((Action)state)();
     }
 }
 
