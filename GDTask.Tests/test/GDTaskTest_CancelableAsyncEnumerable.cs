@@ -71,12 +71,12 @@ public class GDTaskTest_CancelableAsyncEnumerable
         using var cancellationTokenSource = new CancellationTokenSource();
         var results = new List<int>();
 
-        await foreach (GDTask<int> task in GDTask.WhenEach(
+        await foreach (WhenEachResult<int> result in GDTask.WhenEach(
             GDTask.DelayFrame(5).ContinueWith(() => 1),
             GDTask.DelayFrame(10).ContinueWith(() => 2)
         ).WithCancellation(cancellationTokenSource.Token))
         {
-            results.Add(task.GetAwaiter().GetResult());
+            results.Add(result.GetResult());
         }
 
         Assertions.AssertThat(string.Join(", ", results)).IsEqual("1, 2");
